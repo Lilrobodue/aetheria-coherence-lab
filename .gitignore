@@ -14,3 +14,14 @@ Thumbs.db
 
 # Recorded session data (biosignal JSON)
 sessions/
+
+# Recordings of real people stay private: this repo is public.
+# Everything the app saves (aetheria-session-*, aetheria-tagger-export_*,
+# athena-*), however it was renamed, plus any JSON dropped in the top folder.
+/*.json
+*aetheria-session*
+*aetheria-tagger-export*
+athena-*.json
+tests/fixtures/bcs-replay/
+*.csv
+*.edf
