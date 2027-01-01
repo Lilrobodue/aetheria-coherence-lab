@@ -8,6 +8,7 @@ import { computeTriunePLV, detectHarmonicLock } from './cross-regime.js';
 import { RegimeLines } from './lines.js';
 import { VersusStart } from './versus-start.js';
 import { computeTCS } from './tcs.js';
+import { BEAT_WINDOW_SEC } from '../features/beat-spectrum.js';
 
 // Added 2026-04-24 after 12-session harm audit: `detectHarmonicLock` returns a
 // high score whenever cross-regime dominant frequencies hit 3-6-9 ratios, even
@@ -39,6 +40,9 @@ export class CoherenceEngine {
     // Latest features from feature engine
     this._latestFeatures = null;
 
+    // Until when the strap's beats may hold thumps of the vest. HEART and GUT are not read until then.
+    this._doubtUntil = -Infinity;
+
     // Latest coherence vector
     this.latest = null;
   }
@@ -53,6 +57,10 @@ export class CoherenceEngine {
           this._latestFeatures = p;
           this._lines.add(p, p.timestamp);
         }
+      }),
+      // A reading looks back over the last minute, so it is clean again a minute after the last doubtful beat.
+      this.bus.subscribe('Aetheria_Vest', (p) => {
+        if (p.heartTrusted === false) this._doubtUntil = p.timestamp + BEAT_WINDOW_SEC;
       })
     );
 
@@ -87,8 +95,10 @@ export class CoherenceEngine {
   }
 
   _compute() {
-    const f = this._latestFeatures;
+    let f = this._latestFeatures;
     if (!f) return;
+    const doubt = performance.now() / 1000 < this._doubtUntil;
+    if (doubt) f = { ...f, heart: null, gut: null };
 
     // --- Per-regime scores (null when that part is not measured) ---
     const heart = this._scorer.scoreHeart(f.heart);
@@ -160,6 +170,7 @@ export class CoherenceEngine {
       versusStart: this._versus.update({ gut, heart, head, tcs, parts: scores.length }),
       scoreVersion: SCORE_VERSION,
       calibrated: this._scorer.calibrated,
+      ...(doubt && { heartTrusted: false }), // HEART and GUT are missing because of the vest, not because of the strap
     };
 
     this.latest = vector;

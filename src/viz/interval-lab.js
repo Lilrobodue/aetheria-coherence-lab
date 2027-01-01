@@ -24,6 +24,7 @@ import {
   sessionDurationMinutes,
   extractPlayedPeaks,
 } from '../coherence/interval-session.js';
+import { esc } from './plot-base.js';
 
 const REGIME_COLORS = { GUT: '#ff9800', HEART: '#4caf50', HEAD: '#42a5f5' };
 
@@ -50,14 +51,17 @@ export class IntervalLab {
     const modal = document.createElement('div');
     modal.id = 'interval-lab-modal';
     modal.className = 'modal-overlay hidden';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-labelledby', 'interval-lab-title');
     modal.innerHTML = `
       <div class="modal-content" style="max-width:860px;">
-        <h1>Interval Analysis Lab</h1>
-        <p style="text-align:center;font-style:italic;color:var(--text-dim);margin-top:-18px;">
+        <div class="modal-top"><h1 id="interval-lab-title" tabindex="-1">Interval Analysis Lab</h1><button id="interval-lab-x" class="btn modal-x">Close</button></div>
+        <p class="il-motto">
           Primes are the mountains. The space between is the river.
         </p>
 
-        <div class="il-tabs" style="display:flex;gap:8px;justify-content:center;margin:18px 0;">
+        <div class="il-tabs">
           <button class="btn il-tab" data-src="cascade">Session Cascade</button>
           <button class="btn il-tab" data-src="library">27-Frequency Library</button>
         </div>
@@ -97,7 +101,7 @@ export class IntervalLab {
       });
     });
 
-    modal.querySelector('#interval-lab-close').addEventListener('click', () => this.close());
+    for (const id of ['close', 'x']) modal.querySelector(`#interval-lab-${id}`).addEventListener('click', () => this.close());
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !modal.classList.contains('hidden')) this.close();
     });
@@ -113,25 +117,30 @@ export class IntervalLab {
     // Reveal first so canvases have a measured width when we draw into them.
     this.modal.classList.remove('hidden');
     this.modal.scrollTop = 0;
+    document.querySelector('.app').inert = true; // the keyboard stays with what lies in front
+    this.modal.querySelector('h1').focus();
     this._renderSourceSections();
     this._syncTabs();
+    this._renderDuration();
     // Default the cross-correlation to the last session if one exists.
     const last = this.getLastSession && this.getLastSession();
     if (last) this._renderCrossCorr(last, 'Last session');
+    else if (!this._xcorr) drawCrossCorr(this.modal.querySelector('#il-crosscorr canvas'), [], [], 'Finish a session, or load one');
   }
 
   close() {
-    if (this.modal) this.modal.classList.add('hidden');
+    if (!this.modal) return;
+    this.modal.classList.add('hidden');
+    document.querySelector('.app').inert = !!document.querySelector('.modal-overlay:not(.hidden)');
+    const opener = document.getElementById('btn-intervals');
+    if (opener) opener.focus({ preventScroll: true });
   }
 
   // ─── source-dependent sections (summary, number line, breakdown, table) ───
 
   _syncTabs() {
     this.modal.querySelectorAll('.il-tab').forEach(btn => {
-      const active = btn.dataset.src === this.source;
-      btn.style.borderColor = active ? 'var(--accent)' : 'var(--border)';
-      btn.style.color = active ? 'var(--accent)' : 'var(--text-secondary)';
-      btn.style.background = active ? 'rgba(124,77,255,0.12)' : 'var(--bg-panel)';
+      btn.setAttribute('aria-pressed', String(btn.dataset.src === this.source));
     });
   }
 
@@ -176,11 +185,11 @@ export class IntervalLab {
       durationHtml = `
         <div class="il-card" style="flex:1 1 100%;">
           <div class="il-card-label">Session Length</div>
-          <div style="font-size:13px;color:var(--text-primary);">
+          <div style="font-size:14px;color:var(--text-primary);">
             ${full.durationMinutes.toFixed(1)} min${d.protocol ? ` · ${full.lengthRange} regime` : ''}
             <span style="color:${d.status === 'optimal' ? 'var(--success)' : 'var(--text-secondary)'};"> — ${d.label}</span>
           </div>
-          ${d.protocol ? `<div style="font-size:10px;color:var(--text-dim);margin-top:2px;">
+          ${d.protocol ? `<div class="il-note">
             ${full.lengthRange}: ${d.protocol.min}–${d.protocol.max} min (usual ${d.protocol.optimal}) · ${d.protocol.label}
           </div>` : ''}
         </div>`;
@@ -194,10 +203,10 @@ export class IntervalLab {
             <div class="il-scorebar-fill" style="width:${s.score}%;"></div>
             <span class="il-scorebar-num">${s.score}</span>
           </div>
-          <div style="margin-top:6px;font-size:14px;">
-            <span style="color:var(--accent);">${cls.icon}</span>
+          <div style="margin-top:6px;font-size:15px;">
+            <span style="color:var(--accent-text);">${cls.icon}</span>
             <b style="color:var(--text-primary);">${cls.label}</b>
-            <span style="color:var(--text-dim);font-size:11px;"> (level ${cls.level}/4)</span>
+            <span style="color:var(--text-dim);font-size:13px;"> (level ${cls.level}/4)</span>
           </div>
         </div>
         <div class="il-card">
@@ -230,7 +239,7 @@ export class IntervalLab {
     const librarySet = new Set(freqs.map(f => f.frequency_hz));
     el.innerHTML = `
       <div class="il-section-title">3-6-9 vs Prime — Mountains &amp; Rivers</div>
-      <canvas class="il-canvas" style="height:120px;"></canvas>
+      <canvas class="il-canvas" style="height:156px;"></canvas>
       <div class="il-legend">
         <span><i style="background:#ffd54f"></i> Aetheria position</span>
         <span><i style="background:#4caf50"></i> 3-6-9 / ÷3</span>
@@ -267,7 +276,7 @@ export class IntervalLab {
           <span class="il-bd-bar"><span style="width:${r.max ? (r.pts / r.max) * 100 : 0}%;background:${r.color};"></span></span>
           <span class="il-bd-val">${r.pts.toFixed(0)} / ${r.max.toFixed(0)}</span>
         </div>`).join('')}
-      <div style="font-size:10px;color:var(--text-dim);margin-top:4px;">
+      <div class="il-note">
         Total ${(aeth + harm + r369 + div3).toFixed(0)} of ${maxPossible} possible →
         normalized score ${analysis.summary.score}/100
       </div>`;
@@ -292,7 +301,7 @@ export class IntervalLab {
         <td>${iv.gap.toFixed(0)}</td>
         <td>${iv.ratio.toFixed(3)}</td>
         <td>${iv.gapDigitalRoot} ${flag369}</td>
-        <td style="color:${iv.aetheriaInterval.match ? 'var(--accent)' : 'var(--text-dim)'}">${aeth}</td>
+        <td style="color:${iv.aetheriaInterval.match ? 'var(--accent-text)' : 'var(--text-dim)'}">${aeth}</td>
         <td style="color:${iv.harmonicRatio.match ? 'var(--head-color)' : 'var(--text-dim)'}">${harm}</td>
       </tr>`;
     }).join('');
@@ -341,10 +350,10 @@ export class IntervalLab {
     const A = this._cmp.A, B = this._cmp.B;
     const line = (slot, d) => {
       if (!d) return `<div class="il-cmp-row il-empty">Session ${slot}: not loaded</div>`;
-      if (d.error) return `<div class="il-cmp-row" style="color:var(--error)">Session ${slot}: ${d.error}</div>`;
+      if (d.error) return `<div class="il-cmp-row" style="color:var(--error)">Session ${slot}: ${esc(d.error)}</div>`;
       const s = d.a.cascade.summary;
       return `<div class="il-cmp-row">
-        <b>${slot}</b> <span class="il-cmp-name">${d.name}</span>
+        <b>${slot}</b> <span class="il-cmp-name">${esc(d.name)}</span>
         <span>Coherence <b>${s.score}</b></span>
         <span>3-6-9 <b>${(s.ratio369 * 100).toFixed(0)}%</b></span>
         <span>Aetheria <b>${s.aetheriaIntervalCount}</b></span>
@@ -430,7 +439,7 @@ export class IntervalLab {
         this._renderCrossCorr(json, file.name);
       } catch (err) {
         this.modal.querySelector('#il-xcorr-note').innerHTML =
-          `<span style="color:var(--error)">${err.message}</span>`;
+          `<span style="color:var(--error)">${esc(err.message)}</span>`;
       }
     });
   }
@@ -439,11 +448,12 @@ export class IntervalLab {
     const canvas = this.modal.querySelector('#il-crosscorr canvas');
     const cascade = cumulativeCascadeCoherence(sessionJson, this.IA);
     const coh = (sessionJson.streams && sessionJson.streams.coherence) || [];
+    this._xcorr = true;
     drawCrossCorr(canvas, cascade, coh);
     const note = this.modal.querySelector('#il-xcorr-note');
     const peaks = extractPlayedPeaks(sessionJson).length;
     const mins = sessionDurationMinutes(sessionJson).toFixed(1);
-    note.innerHTML = `<span style="color:var(--text-dim)">Source: ${label} · ${peaks} distinct frequencies · ${mins} min · ${coh.length} coherence samples</span>`;
+    note.innerHTML = `<span style="color:var(--text-dim)">Source: ${esc(label)} · ${peaks} distinct frequencies · ${mins} min · ${coh.length} coherence samples</span>`;
   }
 }
 
@@ -456,7 +466,7 @@ function gauge369(ratio) {
   const color = pct >= 70 ? '#4caf50' : pct >= 50 ? '#ffc107' : '#ff5252';
   return `<div class="il-gauge">
       <div class="il-gauge-track"><div class="il-gauge-fill" style="width:${pct}%;background:${color};"></div></div>
-      <div class="il-bignum" style="color:${color};">${pct}<span style="font-size:11px;">%</span></div>
+      <div class="il-bignum" style="color:${color};">${pct}<span style="font-size:14px;">%</span></div>
     </div>`;
 }
 
@@ -480,13 +490,13 @@ function markerColor(hz, librarySet, IA) {
 }
 
 function drawNumberLine(canvas, peaks, librarySet, IA) {
-  const { ctx, w, h } = hiDpiCtx(canvas, 120);
+  const { ctx, w, h } = hiDpiCtx(canvas, 156);
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = '#1a1a2e';
   ctx.fillRect(0, 0, w, h);
   const sorted = peaks.filter(p => isFinite(p.hz)).slice().sort((a, b) => a.hz - b.hz);
   if (sorted.length === 0) {
-    ctx.fillStyle = 'rgba(255,255,255,0.4)'; ctx.font = '13px monospace';
+    ctx.fillStyle = 'rgba(255,255,255,0.65)'; ctx.font = '14px monospace';
     ctx.textAlign = 'center'; ctx.fillText('No frequencies to plot', w / 2, h / 2);
     return;
   }
@@ -500,24 +510,33 @@ function drawNumberLine(canvas, peaks, librarySet, IA) {
   ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(pad, axisY); ctx.lineTo(w - pad, axisY); ctx.stroke();
 
-  // gap labels between consecutive peaks
-  ctx.font = '9px monospace'; ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  // gap labels between consecutive peaks. Where they stand close they climb up to three rows;
+  // one that still has no room is left out (the table below has every gap)
+  ctx.font = '12px monospace'; ctx.textAlign = 'center';
+  const rowEnd = [-Infinity, -Infinity, -Infinity];
   for (let i = 1; i < sorted.length; i++) {
     const gap = sorted[i].hz - sorted[i - 1].hz;
     const mx = (x(sorted[i].hz) + x(sorted[i - 1].hz)) / 2;
     const is369gap = IA.is369(Math.round(gap));
-    ctx.fillStyle = is369gap ? 'rgba(76,175,80,0.9)' : 'rgba(255,255,255,0.4)';
-    ctx.fillText(gap.toFixed(0), mx, axisY - 10);
+    const text = gap.toFixed(0), half = ctx.measureText(text).width / 2;
+    const row = rowEnd.findIndex(end => mx - half > end + 5);
+    if (row < 0) continue;
+    rowEnd[row] = mx + half;
+    ctx.fillStyle = is369gap ? '#6fcf73' : 'rgba(255,255,255,0.65)';
+    ctx.fillText(text, mx, axisY - 12 - row * 15);
   }
 
   // markers
+  let named = -Infinity; // where the last number stands: the next one needs 17 px
   for (const p of sorted) {
     const px = x(p.hz);
     ctx.fillStyle = markerColor(p.hz, librarySet, IA);
     ctx.beginPath(); ctx.arc(px, axisY, 5, 0, Math.PI * 2); ctx.fill();
+    if (px - named < 17) continue;
+    named = px;
     ctx.save();
-    ctx.translate(px, axisY + 12); ctx.rotate(-Math.PI / 4);
-    ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.font = '9px monospace'; ctx.textAlign = 'right';
+    ctx.translate(px, axisY + 16); ctx.rotate(-Math.PI / 4);
+    ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.font = '12px monospace'; ctx.textAlign = 'right';
     ctx.fillText(fmtHz(p.hz), 0, 0);
     ctx.restore();
   }
@@ -527,28 +546,28 @@ function drawScatter(canvas, points) {
   const { ctx, w, h } = hiDpiCtx(canvas, 200);
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = '#1a1a2e'; ctx.fillRect(0, 0, w, h);
-  const m = { l: 40, r: 12, t: 12, b: 28 };
+  const m = { l: 48, r: 12, t: 12, b: 30 };
   const pw = w - m.l - m.r, ph = h - m.t - m.b;
   // axes
   ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(m.l, m.t); ctx.lineTo(m.l, m.t + ph); ctx.lineTo(m.l + pw, m.t + ph); ctx.stroke();
-  ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.font = '10px monospace';
+  ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.font = '12px monospace';
   ctx.textAlign = 'center'; ctx.fillText('duration (min)', m.l + pw / 2, h - 6);
-  ctx.save(); ctx.translate(11, m.t + ph / 2); ctx.rotate(-Math.PI / 2);
+  ctx.save(); ctx.translate(13, m.t + ph / 2); ctx.rotate(-Math.PI / 2);
   ctx.fillText('coherence', 0, 0); ctx.restore();
   if (!points.length) {
-    ctx.fillStyle = 'rgba(255,255,255,0.4)'; ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(255,255,255,0.65)'; ctx.font = '14px monospace'; ctx.textAlign = 'center';
     ctx.fillText('Load sessions to plot', m.l + pw / 2, m.t + ph / 2); return;
   }
   const maxMin = Math.max(60, ...points.map(p => p.minutes));
   const X = (v) => m.l + (v / maxMin) * pw;
   const Y = (v) => m.t + (1 - v / 100) * ph;
   // y gridlines at 0/25/50/75/100
-  ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.fillStyle = 'rgba(255,255,255,0.4)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.fillStyle = 'rgba(255,255,255,0.7)';
   ctx.textAlign = 'right';
   for (let v = 0; v <= 100; v += 25) {
     ctx.beginPath(); ctx.moveTo(m.l, Y(v)); ctx.lineTo(m.l + pw, Y(v)); ctx.stroke();
-    ctx.fillText(v, m.l - 4, Y(v) + 3);
+    ctx.fillText(v, m.l - 4, Y(v) + 4);
   }
   for (const p of points) {
     ctx.fillStyle = REGIME_COLORS[p.regime] || '#9e9e9e';
@@ -556,7 +575,7 @@ function drawScatter(canvas, points) {
   }
 }
 
-function drawCrossCorr(canvas, cascade, coherence) {
+function drawCrossCorr(canvas, cascade, coherence, empty = 'No time-series data in this session') {
   const { ctx, w, h } = hiDpiCtx(canvas, 200);
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = '#1a1a2e'; ctx.fillRect(0, 0, w, h);
@@ -575,8 +594,8 @@ function drawCrossCorr(canvas, cascade, coherence) {
   const Y = (v) => m.t + (1 - v / 100) * ph; // all series normalized to 0..100
 
   if (!cascade.length && !coherence.length) {
-    ctx.fillStyle = 'rgba(255,255,255,0.4)'; ctx.font = '11px monospace'; ctx.textAlign = 'center';
-    ctx.fillText('No time-series data in this session', m.l + pw / 2, m.t + ph / 2); return;
+    ctx.fillStyle = 'rgba(255,255,255,0.65)'; ctx.font = '14px monospace'; ctx.textAlign = 'center';
+    ctx.fillText(empty, m.l + pw / 2, m.t + ph / 2); return;
   }
 
   // cascade coherence (step line, already 0..100)
@@ -586,8 +605,8 @@ function drawCrossCorr(canvas, cascade, coherence) {
   // HEAD coherence (0..1 → scale to 0..100)
   drawLine(ctx, coherence.filter(c => c.head != null).map(c => [X(c.t), Y(c.head * 100)]), '#42a5f5', false);
 
-  ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.font = '10px monospace'; ctx.textAlign = 'center';
-  ctx.fillText('session time (s)', m.l + pw / 2, h - 4);
+  ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.font = '12px monospace'; ctx.textAlign = 'center';
+  ctx.fillText('session time (s)', m.l + pw / 2, h - 7);
 }
 
 function drawLine(ctx, pts, color, stepped) {

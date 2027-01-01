@@ -2,7 +2,7 @@
 // Builds a filtered JSON export for the Aetheria Session Tagger.
 // Pure function — takes the full session JSON, returns the subset per the data contract.
 
-import { usualParts } from './session-report.js';
+import { usualParts, vestReport } from './session-report.js';
 
 export const TAGGER_URL = 'https://aetheria-session-tagger.org';
 
@@ -67,6 +67,10 @@ export function buildTaggerExport(fullSessionJSON) {
   // before export; absent on sessions recorded before this feature, so guard.
   const ia = fullSessionJSON.intervalAnalysis || null;
 
+  // A session with the vest says so, which of Flow and Hug led longest, for how long each did, and for how long the
+  // heart's wave went with Flow. Never average it with plain ones.
+  const vest = vestReport(fullSessionJSON);
+
   return {
     aetheria_export_version: '1.0',
     export_type: 'session_summary_for_tagger',
@@ -119,6 +123,8 @@ export function buildTaggerExport(fullSessionJSON) {
       duration_protocol_met: ia ? ia.duration.met : null,
       duration_protocol_status: ia ? ia.duration.status : null
     },
+
+    ...(vest && { vest: { ...metadata.vest, led: vest.ledSec ? vest.mode : null, led_seconds: vest.ledBy, wave_seconds: { with_vest: vest.wave.withSec, compared: vest.wave.comparedSec } } }),
 
     // Full interval-analysis block (null on pre-feature sessions).
     interval_analysis: ia,

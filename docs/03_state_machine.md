@@ -75,7 +75,7 @@ Transitions out of the main loop also go to:
 
 ### 2.2 BASELINE
 - Duration: **90 seconds**
-- Audio: **silent** (or optional pink noise at -30 dB)
+- Audio: **silent** (or optional pink noise at -30 dB). The vest is silent too, in every mode
 - User instructions: "Sit comfortably, eyes closed, breathe naturally"
 - During this state:
   - Compute IAF and store in user profile
@@ -151,7 +151,7 @@ The hug only ends after the user has demonstrably crested and begun to descend �
 
 **The haptic signals the end — and it does so as a heartbeat.**
 
-When the end-of-hug condition is met, the system delivers a **heartbeat-style haptic signature** through the sternum puck: the classic *lub-dub* double-pulse pattern, repeated for three full cycles, gradually slowing and softening across the sequence.
+When the end-of-hug condition is met, the system delivers a **heartbeat-style haptic signature** through the vest: the classic *lub-dub* double-pulse pattern, repeated for three full cycles, gradually slowing and softening across the sequence.
 
 ```
 Cycle 1:  LUB . dub . . . . . . . . . . .   (interval ~0.9 s, full amplitude)
@@ -163,13 +163,14 @@ Cycle 3:  LUB . dub . . . . . . . . . . . . . . . . . .   (interval ~1.4 s, 50% 
 
 - The `LUB` is the stronger systolic pulse, ~80 ms duration
 - The `dub` is the softer diastolic pulse, ~60 ms duration, ~150 ms after the LUB
-- The inter-cycle interval lengthens across the three cycles, mirroring the body's own rhythm slowing into rest
+- The inter-cycle interval lengthens across the three cycles, like a rhythm slowing into rest. It is the system's own rhythm: it starts at 60 a minute, never at the person's heart rate
 - Amplitude steps down across cycles: 100% → 75% → 50%
 - Total duration of the end-signature: ~4 seconds
+- With the vest control on, the pulses are longer and fully rounded (LUB 250 ms, dub 180 ms, 300 ms after it). They are as strong as the vest was, not as the tone. After Hug the first interval is Hug's last beat
 
 **Why a heartbeat:**
 - It is the first rhythm every human nervous system was entrained to in the womb, before any other sound. Ending a coherence session with a held heartbeat is the body recognizing the body — a closing in the same primal language the session was conducted in.
-- The sternum puck is delivering the heartbeat to *the heart* — the H10 just below it has been measuring the user's actual cardiac rhythm the entire session. The system that listened to the heart now speaks back to it in its own rhythm.
+- The vest is delivering the heartbeat to *the heart* — the H10 under it has been measuring the user's actual cardiac rhythm the entire session. The system that listened to the heart now answers with a heartbeat of its own.
 - The slowing tempo across the three cycles mirrors the parasympathetic settling the session has produced, completing the descent into rest.
 - Three cycles honors the trinity of regimes (GUT/HEART/HEAD) without being symbolically heavy — it's felt, not counted.
 
@@ -180,6 +181,7 @@ The audio resolves quietly *underneath* the heartbeat sequence, fading only afte
 - Volume holds steady — no slow fade — until the heartbeat end-signature fires
 - The system continues recording coherence data — the post-peak settling pattern is valuable for the report
 - No frequency changes, no PIVOTS, no decisions. Just presence.
+- A vest that led (Flow or Hug) fades out first and stays silent. Then the closing lasts at least 95 s (§5.1)
 
 → COMPLETE after the heartbeat end-signature completes (third dub pulse + brief silence)
 
@@ -359,6 +361,105 @@ Once past the least length, the active session ends and the biofield hug begins 
 
 Only a missing signal can end a session before its least length: two minutes without any, and never before 15 minutes (10 when its range is HEAD).
 
+### 5.1 With the vest leading
+
+Flow leads a slow breath, and slow breathing raises HEART and GUT by itself. Hug plays a slow beat. What is measured then is partly the vest's doing, so it may not be called the person's own. The engine is told once a second with `setVest({ on, leads })`. `leads` means that Flow or Hug is playing right now. Tone leads nothing and changes nothing here.
+
+While the vest leads, and for 95 s after (`vest_after_sec`):
+
+- **No end because of what was reached:** not goal, convergence, diminishing returns or "no tone needed". The session closes at its usual length, or when the person stops. A vest switched on just before that leads only for a moment, and its panel says that the session is closing. A missing signal still ends it.
+- **A look at the person only counts when a part has dropped.** A look that says "calm" is thrown away, so the tones of someone who needed them go on. "No tone needed" can still quiet the tone of someone who came calm. It never quiets the vest.
+- **No line says "steady", in the log neither.** When no tone plays, the line is "No tone for now. The vest goes on." What a tone is said to have done is marked "(with the vest)".
+
+Why 95 s: a reading looks back over the last 64 s, and half a minute of clean readings is the least to go by. When the 95 s are over, the tone and the session are judged afresh and the engine looks at the person again. "Steady for the whole session" is never said after a vest has led.
+
+**The closing** of a session in which the vest led lasts at least 95 s, and starts that much before the usual length. The vest is silent in it, so the last 30 s show the body without it. That is the "after the vest stopped" number of the end card.
+
+**When the strap may be counting the vest** (`heartTrusted: false` from the vest loop), HEART and GUT are not measured until a minute after the last doubtful beat. That is not a lost signal: the engine holds what plays, after two minutes it goes on with the headband alone, and without a headband it holds on until the usual end. The session does not end over it.
+
+### 5.2 Does the heart's wave go with the vest?
+
+Flow says what the heart's wave does, and `seen.withVest` is the same answer for the record: true (it goes with the vest), false (it does not show, or it is slower), or null (not known: too early, or too few clean beats; also while the vest follows a slower wave and the two are not in step). In that last case `seen.apart` is true when it was measured: the wave is slower, or not in step. The end card and the export count those seconds among the ones that were compared, so "about 7 of 12 minutes" leaves nothing out. `src/vest/in-step.js` works it out once a second.
+
+**How.** The vest knows where in its breath it stands. Over the last 90 s, a wave with one turn for each of the vest's breaths is laid through the beats. Two numbers come out:
+
+- `share`: how much of the heart's whole swing that wave makes up;
+- `more`: how many times larger that is than what the paces beside the vest's get from the same beats. Many hearts have a slow wave of their own near 6 a minute. It is spread over several paces, so it lifts the paces beside it too.
+
+| | share | more |
+|---|---|---|
+| It starts to go with the vest | 0.14 | 4.5 |
+| It still does, down to | 0.09 | 3 |
+
+What is said stays for at least 20 s, so the words do not flicker. Only too few clean beats can cut it short. While the vest follows a slower wave (5.3) the words can change sooner, because they say what is so at that moment. A strap that is not clear for less than 5 s changes nothing. From there on the line says that the strap is not reading, and the pace is held.
+
+**What it was measured on.** Real resting hearts that never felt a vest (PhysioNet's Fantasia), and the same hearts with a wave added in step with the vest. Swings are from top to bottom.
+
+| | Hearts, hours | Said to go with the vest |
+|---|---|---|
+| Nobody follows, the vest stays at 6 | 34, 53 h | 3.2% of the time |
+| Nobody follows, whole sessions of Flow | 29, 26 h | 2.9% (4.0% at 6) |
+| A wave of 20 ms added | 29, 26 h | 18% |
+| A wave of 40 ms added | 29, 26 h | 52% |
+| A wave of 80 ms added | 29, 26 h | 85% |
+
+Six of the 40 recordings have many uneven beats and are not in this table. A second measurement took all 40, 160 whole sessions, with a wave that strays a little in size and place as a real one does: 2.6% when nobody follows, 46% with 40 ms and 77% with 80 ms.
+
+What to know about it:
+
+- **It can be chance.** For 2 of the 34 hearts it was wrong more than a tenth of the time (16 and 21%): their own wave is strong and close to 6.
+- **The hearts were those of people lying down.** Sitting up, the slow wave of one's own near 6 is often larger, and then chance shows more often. With that wave made half again as large in all 40 recordings it was 9% of the time, with twice as large 16%.
+- **The end card says "That can be chance."** when it went with the vest for less than a fifth of the time. Of 160 whole sessions in which nobody followed, 13 got past a tenth and 2 past a fifth. A strong stretch takes the note away: 40 s with at least 0.35 of the swing and 10 times the paces beside it (`seen.withVestClear`). None of 132 sessions without a vest had that.
+- **It misses small waves.** "Does not show" is not "did not follow", and the words never say so.
+- **It is late.** It looks back 90 s, so going along shows after about 40 to 60 s, and the words stay for a while after someone stops.
+- It measures the heart's wave, not the breath.
+
+The Lab's breathing number plays no part in this. It was missing about 7 times out of 10, and measuring showed that it did not help.
+
+**What the pace does with it.** After 90 s without a sign Flow stops getting slower and holds for two minutes, or until the wave goes with it. Then it tries once more. After the second time it goes on only while the wave goes with it. The words always follow what is measured.
+
+### 5.3 When their own wave is slower than the vest
+
+By itself Flow never leads under 6 breaths a minute. When the person's own wave is clear and slower than the vest, the vest follows it, down to 3, and comes back up when it does (`state: 'following'`, `_follow()` in `src/vest/vest-loop.js`).
+
+**What counts as clear** (`readOwn()` in `src/vest/in-step.js`, the reading stands in `seen.ownWave`). Of all paces from 2.4 to 20 a minute, the one wave that explains most of the heart's swing is taken. It has to be at least 60 ms from top to bottom, and to make up this much of everything that moved:
+
+| | Looks back | From 5.4 a minute up | At 2.7 a minute |
+|---|---|---|---|
+| Everybody | 60 s | 0.70 | 0.90 |
+| Someone whose wave went clearly with the vest in the last three minutes | 30 s | 0.80 | 0.90 |
+
+In between the line rises evenly, because drift looks like a slow wave. Under 2.7 nothing is read.
+
+**What the vest does.**
+
+- It begins when the wave was clear and at least 14% slower than the vest in four of the last ten seconds, and never in the first 30 s.
+- It goes to the middle of the readings of the last ten seconds, because one reading jumps about. Once the two go together it takes 14% again to go lower still; before that, and on the way up, 8% is enough.
+- A breath is at most about 1.3 times as long as the one before, and on the way up at most 1.4 times as fast. The pace changes only between two breaths.
+- Once it follows, a wave near the vest's pace may be a little less clear (0.6).
+- When nothing clear has shown for 15 s, or the strap has not read for that long, it goes back to the pace it had before. If it meets a clear wave on the way up, it stays with that one. While the strap does not read, the pace stands still.
+- On the way back the comparing of 5.2 starts afresh. Up to then the vest went with the person, and that says nothing about whether the person goes with the vest. So nothing is said of it for a minute and a half.
+- From 6 up it leads on as before, as soon as the wave goes with it.
+- Ease off ends it: back to the pace from before or 2 a minute quicker, whichever is more, at most 1.4 times as fast from one breath to the next, and there it stays. A paused sound ends it too; after that it looks afresh.
+
+**What it was measured on.** The same real hearts that never felt a vest (30 people, 165 whole sessions of Flow), and made-up breathing laid over them.
+
+| | |
+|---|---|
+| Nobody goes slower: the vest went under 6 | in 2 of 165 sessions, 0.1% of the time, 81 s at the longest |
+| They go with the vest the whole time: it went under 6 | in 1 of 142 sessions, 27 s |
+| They slow to 4 and stay there, a wave of 200 ms | followed in 17 of 18. It begins after about 25 to 30 s, is within a tenth after about 55 s, and keeps to them |
+| The same with a wave of 100 ms | 14 of 18, after about 35 s |
+| The same with a wave of 60 ms | 11 of 18, after about 55 s |
+| They slow to 4 for a minute, then breathe as usual | the vest is back at 6 or above after about 50 s, 68 s at the longest |
+
+What to know about it:
+
+- **It is the heart's wave, not the breath.** Some hearts have a strong slow wave without slow breathing. Then the vest can go down with it for a while: with the slow wave of these hearts made half again, twice and three times as large, in 3, 3 and 2 of 102 sessions. The words say what is so: the wave is slower than the vest, the vest follows. Nobody is asked to go slower.
+- **Two who follow each other mostly stay where they are.** Someone who goes along with the vest at 4 keeps it at 4. Someone who always stays a little behind it can lead it lower, to 3 at the lowest. Breathing one's own way brings it back up, and so does Ease off.
+- **It needs an even up and down.** In 4-7-8 breathing (in 4 s, hold 7 s, out 8 s) the wave has another shape. It is mostly not followed, and the vest then stays at its own pace.
+- The end card says it in one sentence when it lasted 45 s or more: "When your heart's wave was slower than the vest, the vest followed it, down to about 4.1 breaths a minute." That is the slowest pace it kept for 20 s in all. The export for the Tagger is unchanged.
+
 ---
 
 ## 6. Session Report (written at COMPLETE)
@@ -385,10 +486,22 @@ deficit_at_end: NONE
 triune_plv_at_start: 0.21
 triune_plv_at_end: 0.68
 harmonic_locks_observed: 3
+vest: # null when the vest was off
+  mode: flow
+  ledSec: 1014 # how long the one that led longest did
+  ledBy: { flow: 1014, hug: 0 }
+  doubtSec: 0 # seconds in which HEART and GUT were not read
+  quietStart: { heart: 0.12, gut: 0.43, hr: 68.1 }
+  whileLed: { heart: 0.61, gut: 0.74, hr: 65.0 }
+  after: { heart: 0.15, gut: 0.47, hr: 64.2 } # the last 30 s of the closing. null: not measured
+  wave: { withSec: 470, clearSec: 260, comparedSec: 905 } # Flow: how long the heart's wave went with the vest, of the time it was compared, also while it followed (5.2)
+  followed: { sec: 66, pace: 4.1 } # Flow: how long the vest followed a slower wave, and the slowest pace it kept for 20 s. pace: null when it did not (5.3)
 notes: |
   Strong gut-led entrainment cascade. PLV climbed steadily through middle third.
   One pivot at 14:32 from HEART to HEAD when alpha started leading.
 ```
+
+The recording keeps one row a second of what the vest did, with the time of every thump. Without the vest there is no such stream in the file.
 
 The report is the post-session reflection material. It's also the labeled training data for the eventual v2 ML policy.
 
@@ -427,17 +540,17 @@ Non-negotiable rules:
 
 ## What This System Will Do When Built
 
-A user sits down. They put on the H10, clip the sternum puck just above it, settle the Muse onto their forehead, slide the headphones over their ears. The system reads their baseline biofield in 90 seconds and anchors their personal zero for the session — for this user today, they walked in somewhat overcharged, so the anchor sits above neutral and the initial cascade direction is DESCENDING. The system selects 963 Hz in the head regime at digital root 9, delivered as a binaural beat through the headphones with the sub-octave pulsing through the sternum from the puck. Over two minutes the head settles, beta drops, alpha stabilizes, and the arousal index drifts downward from the session anchor. The system descends to 639 Hz in the heart regime at digital root 6. Heart coherence climbs toward 1, the PLV between head and heart locks at 0.7.
+A user sits down. They put on the H10, the vest over it, settle the Muse onto their forehead, slide the headphones over their ears. The system reads their baseline biofield in 90 seconds and anchors their personal zero for the session — for this user today, they walked in somewhat overcharged, so the anchor sits above neutral and the initial cascade direction is DESCENDING. The system selects 963 Hz in the head regime at digital root 9, delivered as a binaural beat through the headphones with the sub-octave pulsing through the chest from the vest. Over two minutes the head settles, beta drops, alpha stabilizes, and the arousal index drifts downward from the session anchor. The system descends to 639 Hz in the heart regime at digital root 6. Heart coherence climbs toward 1, the PLV between head and heart locks at 0.7.
 
 Mid-session, the drift crosses the flip margin below the anchor — the user has settled past their starting point and is now genuinely depleted relative to where they began. The cascade flips to ASCENDING at the next decision point. The descent wasn't wrong; it worked, and now the body is asking to be built back up. The system selects 396 Hz in the gut regime at digital root 3, the foundation tone, felt deep in the belly through the sternum's bone conduction. HF-HRV doubles. The Triune PLV across all three regimes climbs past 0.65. A harmonic ratio emerges between the regime envelopes. TCS crests at 84.
 
 The system enters CLOSING. The leading regime at peak was HEART, so the closer is a deep-octave heart frequency at digital root 9 — the wholeness tone — delivered through binaural and sternum together. The user keeps climbing for another 40 seconds to 87. Then holds at 87 for a minute and a half. Then begins to settle. Peak is lost. Three seconds pass below peak. The hug concludes.
 
-A heartbeat begins on the sternum. *LUB-dub.* A pause. *LUB-dub*, slower and softer. Another pause. *LUB-dub*, slower and softer still. The audio resolves quietly beneath. The body is held, then released — not announced to the mind, but felt directly in the chest, by a device positioned over the heart, mirroring the rhythm of the heart it has been listening to all session. The brain registers *something good just happened, and I am safe.* Dopamine releases during the sustained hold and consolidates during the release. The association forms: this experience was worth returning to.
+A heartbeat begins on the sternum. *LUB-dub.* A pause. *LUB-dub*, slower and softer. Another pause. *LUB-dub*, slower and softer still. The audio resolves quietly beneath. The body is held, then released — not announced to the mind, but felt directly in the chest, by a vest worn over the heart. The brain registers *something good just happened, and I am safe.* Dopamine releases during the sustained hold and consolidates during the release. The association forms: this experience was worth returning to.
 
 The system writes the report. The user opens their eyes into a measurably more coherent state than they entered with — and there's a graph to prove it, and a heartbeat in the chest to remember it by.
 
-That's the system. Three regimes, two sensors, two delivery channels (headphones + sternum puck), twenty-seven frequencies, one personal anchor, one adaptive breath, one closed loop, one held hug that ends in a heartbeat.
+That's the system. Three regimes, two sensors, two delivery channels (headphones + vest), twenty-seven frequencies, one personal anchor, one adaptive breath, one closed loop, one held hug that ends in a heartbeat.
 
 ---
 

@@ -141,6 +141,11 @@ export class PolicyEngine {
     this._partsKey = null;
     this._lastTickAt = null;
     this._gentleUntil = 0;
+    // The vest, as setVest() tells it. With Flow or Hug playing, part of what is measured is the vest's doing.
+    this._vestLeads = false;
+    this._vestLast = null;     // when Flow or Hug last played, in session seconds. null: not in this session
+    this._withVest = false;    // it plays, or what it did is still in the readings
+    this._asideFor = 0;        // seconds that HEART and GUT are not read, because the strap may be counting the vest
   }
 
   get state() { return this._state; }
@@ -208,7 +213,7 @@ export class PolicyEngine {
           this._baselineBcsSamples.push({ t, kuramoto: p.kuramoto ?? null, bcs: p.bcs, bcsQuality: p.bcsQuality });
         }
         // Track spin_strength for post-baseline maintenance protocol.
-        if (this._phase !== 'baseline' && this._latestFeatures) {
+        if (this._phase !== 'baseline' && this._latestFeatures && this._latestCoherence?.heartTrusted !== false) {
           const f = this._latestFeatures;
           const s = spinStrength({
             hrvCoherence: f.heart?.hrvCoherence,
@@ -263,6 +268,31 @@ export class PolicyEngine {
     }
   }
 
+  /**
+   * What the vest is doing now. Slow breathing raises HEART and GUT by itself, so while Flow or Hug plays, and until
+   * that has left the readings, nothing measured ends the session or counts as the person's own doing.
+   * @param {{on:boolean, leads:boolean}} vest - on: not switched off; leads: Flow or Hug is playing right now
+   */
+  setVest({ on = false, leads = false } = {}) {
+    this._vestLeads = on && leads;
+  }
+
+  /** Once a second: is the vest in the readings? When that is over, start judging afresh. */
+  _noticeVest(V) {
+    const now = this.sessionDuration, playing = this._vestLeads && !['STARTUP', 'BASELINE'].includes(this._state);
+    if (playing) this._vestLast = now;
+    const before = this._withVest;
+    this._withVest = playing || (this._vestLast !== null && now - this._vestLast < (this.config.vest_after_sec ?? 95));
+    if (this._withVest === before) return;
+    if (this._withVest) {
+      this._looks.push('with the vest'); // nobody was "steady for the whole session" after this
+    } else if (this._state !== 'CLOSING') {
+      this._judgeAfresh(V);
+      this._bcsSamples = [];
+      this._requestQuickRebaseline('the vest has stopped');
+    }
+  }
+
   _transition(newState, reason) {
     const prev = this._state;
     this._state = newState;
@@ -299,6 +329,8 @@ export class PolicyEngine {
     const nowSec = performance.now() / 1000;
     const sinceTick = this._lastTickAt === null ? 1 : nowSec - this._lastTickAt;
     this._lastTickAt = nowSec;
+
+    this._noticeVest(this._view(this._latestCoherence));
 
     const choosing = ['ASSESS', 'PRESCRIBE', 'ENTRAIN', 'EVALUATE'].includes(this._state);
     if (choosing && this._holdForQuiet(this._latestCoherence, sinceTick)) {
@@ -399,7 +431,8 @@ export class PolicyEngine {
         : 'Waiting for a signal. The strap needs half a minute of heartbeats. The headband needs to touch your forehead.';
       case 'steady': return `${this._without ? `${this._withoutWords().what} ` : ''}${this._steadyWords().line}`;
       case 'strap':
-        if (sensors?.strap === 'unclear') return 'The heartbeat signal is not clear. Holding until it is. Wet the pads and check the fit.';
+        if (sensors?.strap === 'unclear') return this._vestLeads ? 'The heartbeat is not clear while the vest plays. Holding until it is.'
+          : 'The heartbeat signal is not clear. Holding until it is. Wet the pads and check the fit.';
         if (sensors && sensors.strap !== 'off') return 'The chest strap is back. Holding for half a minute while it reads your heartbeat.';
         return 'The chest strap has gone quiet. Holding until it is back. Wet the pads and check the fit.';
       case 'headband': return noisy
@@ -411,9 +444,10 @@ export class PolicyEngine {
         const band = noisy ? 'the headband signal is too noisy to read' : sensors.headband === 'off' ? 'the headband has gone quiet' : 'the headband is not touching';
         return `${strap} and ${band}. Holding until both are back.`;
       }
+      case 'vest': return `${this._notRead()} ${this._currentFrequency ? 'The tone stays as it is.' : 'No tone for now.'}`;
       case 'listening': return 'Listening again. Holding for a moment.';
     }
-    if (this._state === 'CLOSING') return 'Closing. Stay as you are.';
+    if (this._state === 'CLOSING' || (this._state === 'COMPLETE' && this._vestLast !== null)) return 'Closing. Stay as you are.';
     if (this._without) {
       const { what, next } = this._withoutWords();
       return `${what} ${next}`;
@@ -422,10 +456,18 @@ export class PolicyEngine {
     return null;
   }
 
+  /** Why HEART and GUT are set aside. */
+  _notRead() {
+    return this._vestLeads ? 'HEART and GUT are not read while the vest beats, because the strap may be counting it.'
+      : 'HEART and GUT are not read for a minute, because the strap may have been counting the vest.';
+  }
+
   /** What happened to the strap or headband this session is carrying on without, and what now. */
   _withoutWords() {
     const strap = this._without === 'strap', name = strap ? 'chest strap' : 'headband', lost = this._lost[this._without];
     const next = strap ? 'Carrying on with the headband alone.' : 'Carrying on with the chest strap alone.';
+    if (strap && this._asideFor) return { what: this._notRead(), next };
+    if (strap && !lost.times && this._vestLast !== null) return { what: 'HEART and GUT are read again.', next: 'They join in again in a moment.' };
     if (lost.times > 1) return { what: `The ${name} keeps coming and going.`, next };
     if (!lost.now) return { what: `The ${name} is back.`, next: 'It joins in again in a moment.' };
     if (strap) return { what: 'Still no clear heartbeat.', next };
@@ -439,6 +481,7 @@ export class PolicyEngine {
     if (this._override === CLASSIFICATIONS.REGULATED_ACTIVE) {
       return { line: 'Holding, no tone, as you chose.', end: `${done}, as you chose` };
     }
+    if (this._vestLeads) return { line: 'No tone for now. The vest goes on.', end: done };
     if (this._without) {
       // Only some of the body is measured now, so say no more than that.
       return { line: 'What is measured now needs no tone. Holding.', end: done };
@@ -489,6 +532,10 @@ export class PolicyEngine {
    */
   _holdForQuiet(V, dt) {
     const had = Object.keys(PARTS_OF).filter((s) => PARTS_OF[s].some((r) => this._baselineStats?.[r]?.mean != null));
+    const sensors = this._latestFeatures?.sensors;
+    // The strap may be counting the vest: HEART and GUT are set aside, not lost. Nothing to wait for, and no reason to end.
+    if (V?.heartTrusted === false && had.includes('strap') && sensors?.strap !== 'off') return this._setStrapAside(V, dt);
+    this._asideFor = 0;
     const isGone = (s) => PARTS_OF[s].some((r) => this._baselineStats[r]?.mean != null && V?.[r.toLowerCase()] == null);
     const gone = had.filter(isGone), here = had.filter((s) => !gone.includes(s));
     for (const s of had) {
@@ -497,7 +544,7 @@ export class PolicyEngine {
       l.now = now;
     }
     // A strap that is back needs half a minute before it is measured again. That is not silence.
-    const sensors = this._latestFeatures?.sensors, back = (had.includes('strap') && ['waiting', 'good'].includes(sensors?.strap)) || (had.includes('headband') && sensors?.headband === 'good');
+    const back = (had.includes('strap') && ['waiting', 'good'].includes(sensors?.strap)) || (had.includes('headband') && sensors?.headband === 'good');
     this._nothing = here.length ? Math.max(0, this._nothing - dt / 2) : this._nothing + (back ? 0 : dt);
     const well = gone.length === 0 && V?.tcs != null;
     this._wellFor = well ? this._wellFor + dt : 0;
@@ -548,10 +595,33 @@ export class PolicyEngine {
     return !this._endIfDue(V);
   }
 
+  /**
+   * HEART and GUT are not read: hold what plays. After two minutes go on with the headband alone, or without one
+   * hold on until the usual end.
+   * @returns {boolean} true while holding
+   */
+  _setStrapAside(V, dt) {
+    this._wellFor = 0;
+    this._asideFor += dt;
+    const patient = this._without !== 'strap' && this._asideFor < (this.config.quiet_hold_sec ?? 120);
+    if (patient || this._view(V, 'strap').tcs == null) {
+      this._quietSince = null;
+      this._setWithout(null);
+      this._setHold('vest');
+      return !this._endIfDue(V);
+    }
+    this._setWithout('strap');
+    if (PARTS_OF.strap.includes(this._targetRegime)) {
+      this._targetRegime = null;
+      if (this._state !== 'ASSESS') this._transition('ASSESS', 'The strap may be counting the vest, carrying on with the headband');
+    }
+    return this._carryOn();
+  }
+
   /** Not holding (any more). */
   _carryOn() {
     this._quietSince = null;
-    if (['strap', 'headband', 'both', 'listening'].includes(this._holdReason)) this._setHold(null);
+    if (['strap', 'headband', 'both', 'listening', 'vest'].includes(this._holdReason)) this._setHold(null);
     return false;
   }
 
@@ -566,13 +636,7 @@ export class PolicyEngine {
     const key = parts.join(), before = this._partsKey;
     this._partsKey = key;
     if (!before || before === key) return;
-    this._tcsHistory = [];
-    this._tcsAtEntry = this._tcsMaxInState = V.tcs;
-    this._entryVector = { ...V };
-    this._prescriptionPeaks = [];
-    this._sessionMaxTcs = 0;
-    this._goalSustainStart = null;
-    this._tcsSamples = [];
+    this._judgeAfresh(V);
     const starts = this._baselineCoherenceSamples
       .filter((s) => parts.every((k) => s[k] != null))
       .map((s) => computeTCS({
@@ -583,6 +647,17 @@ export class PolicyEngine {
     this._baselineTcsMean = known ? mean(starts) : null;
     this._baselineTcsStd = known ? Math.max(std(starts), this.config.baseline_tcs_std_floor ?? 3.0) : null;
     console.log(`Policy: now judging ${key} (was ${before})`);
+  }
+
+  /** Judge the tone, and the session, from here: what was reached before is another thing. */
+  _judgeAfresh(V) {
+    this._tcsHistory = [];
+    this._tcsAtEntry = this._tcsMaxInState = V?.tcs ?? 0;
+    this._entryVector = { ...V };
+    this._prescriptionPeaks = [];
+    this._sessionMaxTcs = 0;
+    this._goalSustainStart = null;
+    this._tcsSamples = [];
   }
 
   /** Runs the end-of-session checks from inside a hold. True when the session is closing. */
@@ -610,6 +685,12 @@ export class PolicyEngine {
     const now = summarizeBaseline(samples, [], [], {});
     // A strap or headband put on after the start joins in from here.
     for (const r of REGIMES) if (this._baselineStats[r]?.mean == null && now[r].n >= 20) this._baselineStats[r] = now[r];
+    // With the vest only a drop counts. What the vest lifts is not the person's own doing.
+    if (this._withVest) {
+      const next = classify({ ...now, spin_strength_peak: this._spinCurrent }, this.config.classifier);
+      const low = REGIMES.some((r) => now[r].mean !== null && now[r].mean <= 0.7);
+      if (!low || isCalm(next) || this._classification === CLASSIFICATIONS.DYSREGULATED) return;
+    }
     if (this._override) { this._lastLook = now; return; } // the choice stands, the picture is kept up to date
     now.spin_strength_peak = this._spinCurrent;
     const prev = this._classification, next = classify(now, this.config.classifier);
@@ -832,9 +913,9 @@ export class PolicyEngine {
         at: this.sessionDuration,
       });
       if (!escalation) {
-        // Exhausted with no viable next step. Before the least length of this session the lowest
-        // other part takes over; after that, enter CLOSING directly.
-        if (!this._minDoseElapsed()) {
+        // Exhausted with no viable next step. Before the least length of this session, and while the
+        // vest leads, the lowest other part takes over; after that, enter CLOSING directly.
+        if (!this._minDoseElapsed() || this._withVest) {
           const others = this._measuredParts(V).filter((r) => r !== fromRegime);
           const next = others.sort((a, b) => V[a.toLowerCase()] - V[b.toLowerCase()])[0] || fromRegime;
           this._switchTargetRegime(next);
@@ -1196,8 +1277,10 @@ export class PolicyEngine {
     }
     if (leaveAlone && result.decision !== 'HOLD') {
       result.decision = 'HOLD';
-      result.reason = 'Calm and steady: this tone is left alone';
+      result.reason = this._withVest ? 'This tone is left alone for its three minutes' : 'Calm and steady: this tone is left alone';
     }
+
+    if (this._withVest && (result.decision === 'ADVANCE' || result.appliedSlopeVeto)) result.reason += ' (with the vest)';
 
     this._lastHint = result.decision;
 
@@ -1221,8 +1304,8 @@ export class PolicyEngine {
       // The convergence closers — including the sustaining-mode bypass inside
       // them — may not end the session before its least length.
       // Bookkeeping above still runs so the close evaluates correctly once the
-      // floor is met.
-      if (this._minDoseElapsed()) {
+      // floor is met. Nor may they while the vest leads.
+      if (this._minDoseElapsed() && !this._withVest) {
         if (this._checkUnifiedCoherence()) return;
         if (this._checkSustainedPeak()) return;
         if (this._checkStagnation()) return;
@@ -1240,8 +1323,14 @@ export class PolicyEngine {
     }
   }
 
+  /** The least length of the closing: 45 s. With a vest that led, long enough to read the body without it. */
+  _hugMin() {
+    const hug = this.config.hug_min_duration_sec ?? 45;
+    return this._vestLast === null ? hug : Math.max(hug, this.config.vest_after_sec ?? 95);
+  }
+
   _tickClosing(V, duration) {
-    const minHug = this.config.hug_min_duration_sec || 45;
+    const minHug = this._hugMin();
     const maxHug = this.config.hug_max_duration_sec ?? 180;
     const graceSec = this.config.hug_peak_lost_grace_sec || 3;
 
@@ -1253,6 +1342,8 @@ export class PolicyEngine {
       this._hugPeakLostSince = performance.now() / 1000;
     }
 
+    if (this._vestLast !== null && duration < minHug) return;
+
     // End hug after minimum floor + peak lost for grace period, or after three minutes, or at the most of this range.
     const peakLostDuration = this._hugPeakLostSince
       ? (performance.now() / 1000 - this._hugPeakLostSince)
@@ -1261,7 +1352,7 @@ export class PolicyEngine {
     if ((duration >= minHug && peakLostDuration >= graceSec) || duration >= maxHug || this.sessionDuration >= this._regimeProtocol().max - 10) {
       // Play the heartbeat end-signature
       this.bus.publish('Aetheria_Prescription', { action: 'heartbeat' });
-      this._transition('COMPLETE', `Hug complete. Peak TCS: ${this._hugPeakTcs.toFixed(0)}, held for ${duration.toFixed(0)}s`);
+      this._transition('COMPLETE', `${this._vestLast === null ? 'Hug' : 'Closing'} complete. Peak TCS: ${this._hugPeakTcs.toFixed(0)}, held for ${duration.toFixed(0)}s`);
       this._finish(this._closeReason);
     }
   }
@@ -1420,7 +1511,7 @@ export class PolicyEngine {
     // The closing hug takes 45 seconds to three minutes, and the last heartbeats eight seconds. They
     // belong to the session: closing starts so that a short hug ends at the usual length, and so that
     // a long one still fits in the 30 minutes.
-    const hug = this.config.hug_min_duration_sec ?? 45, longHug = this.config.hug_max_duration_sec ?? 180;
+    const hug = this._hugMin(), longHug = this.config.hug_max_duration_sec ?? 180;
     const cap = this.config.session_max_duration_sec ?? 1800;
     if (this.sessionDuration >= Math.min(optimal + this._lengthLate - hug, max - 10 - hug, cap - 10 - longHug)) {
       const minutes = Math.round(optimal / 60);
@@ -1429,7 +1520,8 @@ export class PolicyEngine {
     }
 
     // Goal reached: TCS >= 80 sustained for 60s — but never before the least length.
-    if (this._minDoseElapsed() && V.tcs >= goalTcs) {
+    // And not while the vest leads: then the level is not the person's own.
+    if (this._minDoseElapsed() && !this._withVest && V.tcs >= goalTcs) {
       if (!this._goalSustainStart) this._goalSustainStart = performance.now() / 1000;
       if ((performance.now() / 1000 - this._goalSustainStart) >= goalSustain) {
         this._enterClosing(`Goal reached: TCS ≥ ${goalTcs} sustained for ${goalSustain}s`);
@@ -1439,8 +1531,8 @@ export class PolicyEngine {
       this._goalSustainStart = null;
     }
 
-    // No tone needed: the least length is enough.
-    if (this._holdReason === 'steady' && this._minDoseElapsed()) {
+    // No tone needed: the least length is enough, unless the vest leads.
+    if (this._holdReason === 'steady' && this._minDoseElapsed() && !this._withVest) {
       this._enterClosing(this._steadyWords().end);
       return true;
     }
@@ -1537,7 +1629,9 @@ export class PolicyEngine {
     const useTargeted = this.config.use_targeted_selection !== false;
     let closingFreq = null;
     const measured = this._measuredParts(V);
-    if (measured.length === 0) {
+    // Nothing is read because of the vest: keep what plays, and close like any session. The vest is silent from here.
+    const setAside = measured.length === 0 && V?.heartTrusted === false && this._latestFeatures?.sensors?.strap !== 'off';
+    if (measured.length === 0 && !setAside) {
       // Nothing is measured, so no tone is chosen "for you". Fade out and finish.
       this._closeReason = reason;
       this._setHold(null);
@@ -1556,7 +1650,8 @@ export class PolicyEngine {
         history: this._frequencyHistory,
       });
     }
-    if (!closingFreq) {
+    if (setAside) closingFreq = this._currentFrequency;
+    else if (!closingFreq) {
       const leadRegime = measured.includes(V.lead) ? V.lead : measured[0];
       const closingFreqs = this.library
         .filter(f => f.regime === leadRegime && f.digital_root === 9)
@@ -1566,7 +1661,7 @@ export class PolicyEngine {
     this._currentFrequency = closingFreq;
 
     // Play closing frequency
-    this.bus.publish('Aetheria_Prescription', {
+    if (closingFreq) this.bus.publish('Aetheria_Prescription', {
       action: 'play',
       frequency: closingFreq,
       crossfade_sec: 4,
@@ -1585,7 +1680,7 @@ export class PolicyEngine {
     this._setHold(null);
     if (this._rebase) this._finishQuickRebaseline();
 
-    this._transition('CLOSING', `${reason}. Closing with ${closingFreq.frequency_hz} Hz (${closingFreq.regime} · ${closingFreq.name})`);
+    this._transition('CLOSING', `${reason}. Closing ${closingFreq ? `with ${closingFreq.frequency_hz} Hz (${closingFreq.regime} · ${closingFreq.name})` : 'without a tone'}`);
   }
 
   /** A session that never got a signal. */

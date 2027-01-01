@@ -61,7 +61,12 @@ export class CoherencePanel {
     // Subscribe to HR for center display
     this._unsubscribers.push(
       this.bus.subscribe('Aetheria_RR', (p) => {
-        if (p.hr_bpm && (p.rr_ms || this._strapOn)) this._hr = p.hr_bpm;
+        if (p.hr_bpm && (p.rr_ms || this._strapOn) && !(p.timestamp - this._doubtAt < 3)) this._hr = p.hr_bpm;
+      }),
+      this.bus.subscribe('Aetheria_Vest', (p) => {
+        if (p.heartTrusted !== false || p.voice === 'off') return;
+        this._doubtAt = p.timestamp; // the strap may be counting the vest's thumps
+        this._hr = null;
       }),
       this.bus.subscribe('Aetheria_Features', (p) => {
         if (!p.sensors) return;
@@ -117,9 +122,14 @@ export class CoherencePanel {
     if (!ctx || w === 0) return;
 
     const cx = w / 2;
-    const cy = h / 2;
-    // Room for the thickness of the outer ring, the title above and the two lines below
-    const maxR = Math.max(10, Math.min(cx - 6, cy - 28) / 1.08);
+    const below = 30; // room for the lines under the rings
+    const cy = (h - below) / 2 + 2;
+    // Room for the thickness of the outer ring
+    const maxR = Math.max(10, Math.min(cx - 6, cy - 4) / 1.08);
+    const small = Math.round(Math.max(12, Math.min(16, maxR * 0.078))); // the names and numbers beside the rings
+    // How far over (names) or under (numbers) the middle each one stands: beside its ring, and never one on the other
+    const middle = Math.sin(0.15 * Math.PI) * maxR * 0.72, apart = Math.max(Math.sin(0.15 * Math.PI) * maxR * 0.28, small + 2);
+    const beside = [middle + apart, middle, middle - apart];
 
     // Background
     ctx.fillStyle = '#0a0a14';
@@ -132,11 +142,11 @@ export class CoherencePanel {
       { name: 'GUT',   value: this._gut,   color: '#ff9800', radius: maxR * 0.44 },
     ];
 
-    for (const r of regimes) {
+    for (const [i, r] of regimes.entries()) {
       // Background arc (dim)
       ctx.beginPath();
       ctx.arc(cx, cy, r.radius, -Math.PI * 0.75, Math.PI * 0.75);
-      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
       ctx.lineWidth = maxR * 0.15;
       ctx.lineCap = 'round';
       ctx.stroke();
@@ -159,30 +169,32 @@ export class CoherencePanel {
       // Label
       const labelAngle = -Math.PI * 0.75 - 0.3;
       const lx = cx + Math.cos(labelAngle) * r.radius;
-      const ly = cy + Math.sin(labelAngle) * r.radius;
+      const ly = cy - beside[i];
       ctx.fillStyle = r.color;
-      ctx.font = 'bold 9px monospace';
+      ctx.font = `bold ${small}px monospace`;
       ctx.textAlign = 'right';
-      ctx.fillText(r.name, lx - 5, ly + 3);
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText(r.name, lx - 5, ly + 4);
 
       // Percentage
       const pctAngle = Math.PI * 0.75 + 0.3;
       const px = cx + Math.cos(pctAngle) * r.radius;
-      const py = cy + Math.sin(pctAngle) * r.radius;
-      ctx.fillStyle = 'rgba(255,255,255,0.5)';
-      ctx.font = '9px monospace';
-      ctx.textAlign = 'left';
-      ctx.fillText(r.value === null ? '--' : `${(r.value * 100).toFixed(0)}%`, px + 5, py + 3);
+      const py = cy + beside[i];
+      ctx.fillStyle = 'rgba(255,255,255,0.8)';
+      ctx.font = `${small}px monospace`;
+      // In very small rings the words in the middle reach as far as the innermost number: keep it clear of them
+      const clear = i === 2 && this._tcs === null && !(this._hr > 0) ? cx - small * 3 - 8 : px;
+      ctx.fillText(r.value === null ? '--' : `${(r.value * 100).toFixed(0)}%`, Math.min(px - 5, clear), py + 4);
     }
 
     // Center: TCS or HR
-    const tcsValue = this._tcs;
+    const tcsValue = this._tcs, some = tcsValue !== null && this._parts < 3;
     const centerValue = tcsValue !== null ? tcsValue.toFixed(0) : this._hr > 0 ? this._hr.toFixed(0) : '--';
     const centerLabel = tcsValue !== null ? 'TCS' : this._hr > 0 ? 'BPM' : 'No reading';
 
     // TCS color: red < 40, yellow 40-70, green > 70
     let centerColor = '#ffffff';
-    if (tcsValue !== null && this._parts < 3) {
+    if (some) {
       // A total of one or two parts is not graded like a whole one.
       centerColor = 'rgba(255,255,255,0.8)';
     } else if (tcsValue !== null) {
@@ -197,51 +209,48 @@ export class CoherencePanel {
     ctx.font = `bold ${maxR * 0.35}px monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(centerValue, cx, cy - 5);
+    ctx.fillText(centerValue, cx, cy - (some ? maxR * 0.09 : 5)); // with a third line under it, all of it stands a little higher
 
-    ctx.fillStyle = 'rgba(255,255,255,0.4)';
-    ctx.font = `${maxR * (centerLabel.length > 5 ? 0.08 : 0.12)}px monospace`;
-    ctx.fillText(centerLabel, cx, cy + maxR * 0.2);
-    if (tcsValue !== null && this._parts < 3) {
-      ctx.font = `${maxR * 0.065}px monospace`;
-      ctx.fillText(`${this._parts} of 3 parts`, cx, cy + maxR * 0.285);
+    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+    const under = Math.max(12, maxR * (centerLabel.length > 5 ? 0.08 : 0.12));
+    ctx.font = `${under}px monospace`;
+    ctx.fillText(centerLabel, cx, cy + maxR * (some ? 0.12 : 0.2));
+    if (some) {
+      // Inside the inner ring, and not on it: in small rings there is room for the numbers only
+      ctx.font = `${Math.max(12, maxR * 0.07)}px monospace`;
+      ctx.fillText(maxR < 145 ? `${this._parts} of 3` : `${this._parts} of 3 parts`, cx, cy + maxR * 0.12 + Math.max(13, maxR * 0.1));
     }
 
-    // Title
-    ctx.fillStyle = 'rgba(255,255,255,0.3)';
-    ctx.font = '10px monospace';
+    // Bottom info: BCS + PLV + deficit/lead (the panel's own title stands above)
+    ctx.font = '13px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('BIOFIELD COHERENCE', cx, 14);
-
-    // Bottom info: BCS + PLV + deficit/lead
-    ctx.font = '9px monospace';
-    ctx.textAlign = 'center';
-    const infoY = h - 6;
+    ctx.textBaseline = 'alphabetic';
+    const infoY = h - 5, aside = Math.min(118, w * 0.28);
 
     // BCS (the truth score). Null means the last tick had no valid
     // measurement (e.g., MEMD could not produce a shared-energy value).
     // Render as "BCS --" so the user sees a gap rather than a zero dip.
     if (this._bcs != null) {
-      const bcsColor = this._bcs >= 70 ? '#00e676' : this._bcs >= 40 ? '#ffc107' : '#ff5252';
+      const bcsColor = this._bcs >= 70 ? '#00e676' : this._bcs >= 40 ? '#ffc107' : '#ff7070';
       ctx.fillStyle = bcsColor;
       const partialMark = this._bcsQuality === 'partial' ? '*' : '';
-      ctx.fillText(`BCS ${this._bcs.toFixed(0)}${partialMark}`, cx - 70, infoY);
+      ctx.fillText(`BCS ${this._bcs.toFixed(0)}${partialMark}`, cx - aside, infoY);
       if (this._phaseTransition) {
         ctx.fillStyle = '#e040fb';
-        ctx.fillText('UNIFIED', cx - 70, infoY - 11);
+        ctx.fillText('UNIFIED', cx - aside, infoY - 14);
       }
     } else {
-      ctx.fillStyle = 'rgba(255,255,255,0.3)';
-      ctx.fillText('BCS --', cx - 70, infoY);
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.fillText('BCS --', cx - aside, infoY);
     }
 
-    ctx.fillStyle = 'rgba(255,255,255,0.3)';
+    ctx.fillStyle = 'rgba(255,255,255,0.65)';
     ctx.fillText(this._plv === null ? 'PLV --' : `PLV ${Math.max(0, this._plv).toFixed(2)}`, cx, infoY);
 
     if (this._lead !== 'NONE') {
       const leadColor = this._lead === 'GUT' ? '#ff9800' : this._lead === 'HEART' ? '#4caf50' : '#42a5f5';
       ctx.fillStyle = leadColor;
-      ctx.fillText(`Lead: ${this._lead}`, cx + 70, infoY);
+      ctx.fillText(`Lead: ${this._lead}`, cx + aside, infoY);
     }
   }
 

@@ -52,17 +52,18 @@ export async function makeLab(src = '../src/') {
   performance.now = () => T;
   globalThis.setTimeout = (f, ms) => add(f, ms, false); globalThis.setInterval = (f, ms) => add(f, ms, true);
   globalThis.clearTimeout = drop; globalThis.clearInterval = drop;
-  const runTo = (end) => {
-    for (;;) {
-      let n = null;
-      for (const e of Q) if (!n || e.at < n.at || (e.at === n.at && e.id < n.id)) n = e;
-      if (!n || n.at > end) break;
-      T = Math.max(T, n.at);
-      if (n.every) n.at += n.every; else drop(n.id);
-      n.f();
-    }
-    T = end;
+  /** The next thing to happen, or false when there is none before `end`. */
+  const next = (end) => {
+    let n = null;
+    for (const e of Q) if (!n || e.at < n.at || (e.at === n.at && e.id < n.id)) n = e;
+    if (!n || n.at > end) { T = end; return false; }
+    T = Math.max(T, n.at);
+    if (n.every) n.at += n.every; else drop(n.id);
+    n.f();
+    return true;
   };
+  const runTo = (end) => { while (next(end)); };
+  const runSlowlyTo = async (end) => { while (next(end)) await new Promise(setImmediate); };
   const say = console.log;
   const quiet = (on) => { console.log = on ? () => {} : say; console.info = console.log; console.warn = console.log; };
 
@@ -76,8 +77,9 @@ export async function makeLab(src = '../src/') {
   /**
    * rr(t, rand) -> ms or null; eeg: false | {alpha,..} | (t) => ({...}) | null when gone;
    * shake(t) -> multiplies alpha; before: seconds of sensors before Start; on(t, ctx): called each second.
+   * slowly: true lets what waits for a promise go on in between, as the sound does. Then it gives back a promise.
    */
-  function run({ rr, eeg = {}, secs, before = 20, seed = 1, policy = true, config: cfg = {}, on, alphaWave, rawEeg } = {}) {
+  function run({ rr, eeg = {}, secs, before = 20, seed = 1, policy = true, config: cfg = {}, on, alphaWave, rawEeg, slowly = false } = {}) {
     quiet(true);
     T = 1000; Q = [];
     const r = rng(seed), bus = new EventBus(), h10 = new PolarH10(bus);
@@ -130,13 +132,14 @@ export async function makeLab(src = '../src/') {
     if (on) setInterval(() => on(rel(), { bus, pol, fe, ce, bcs, out }), 1000);
 
     let pol = null;
-    runTo(1000 + before * 1000);
-    fe.reset(); ce.reset(); bcs.reset();
-    if (policy) { pol = new PolicyEngine(bus, { ...config, ...cfg }, library); t0 = T / 1000; pol.start(); } else t0 = T / 1000;
-    runTo(T + secs * 1000);
-    out.pol = pol;
-    quiet(false);
-    return out;
+    const begin = () => {
+      fe.reset(); ce.reset(); bcs.reset();
+      if (policy) { pol = new PolicyEngine(bus, { ...config, ...cfg }, library); t0 = T / 1000; pol.start(); } else t0 = T / 1000;
+    };
+    const end = () => { out.pol = pol; quiet(false); return out; };
+    if (slowly) return runSlowlyTo(1000 + before * 1000).then(begin).then(() => runSlowlyTo(T + secs * 1000)).then(end);
+    runTo(1000 + before * 1000); begin(); runTo(T + secs * 1000);
+    return end();
   }
   return { run, config, library, say };
 }

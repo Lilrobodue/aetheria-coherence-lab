@@ -16,12 +16,14 @@ import { DeliveryCoordinator } from './delivery/delivery-coordinator.js';
 import { PolicyEngine } from './policy/state-machine.js';
 import { BCSEngine } from './bcs/bcs-engine.js';
 import { SessionRecorder } from './recording/session-recorder.js';
-import { generateReport } from './recording/session-report.js';
+import { generateReport, vestReport, vestSentences } from './recording/session-report.js';
 import { SessionStore } from './recording/session-store.js';
 import { savedVolume, savedHeartbeat, saveHeartbeat } from './delivery/delivery-coordinator.js';
 import { buildTaggerExport, TAGGER_URL } from './recording/tagger-export.js';
 import { IntervalLab } from './viz/interval-lab.js';
 import { analyzeSession, buildIntervalExport } from './coherence/interval-session.js';
+import { VestController } from './vest/vest-controller.js';
+import { VestPanel, hasRead } from './viz/vest-panel.js';
 
 // Global app state
 const health = new SensorHealthMonitor(bus);
@@ -44,6 +46,8 @@ const app = {
   coherencePanel: null,
   dashboard: null,
   intervalLab: null,
+  vest: null,
+  vestPanel: null,
   lastSession: null,
   sessionActive: false
 };
@@ -60,6 +64,10 @@ window.aetheria = app;
 // --- Initialization ---
 
 async function init() {
+  // The bar says what to do first, from the first moment
+  showNow('idle');
+  updateStartButton();
+
   // Check Web Bluetooth support
   if (!navigator.bluetooth) {
     document.getElementById('ble-warning').classList.add('visible');
@@ -116,6 +124,7 @@ async function init() {
   // Initialize delivery (Phase 4: audio + haptic)
   app.delivery = new DeliveryCoordinator(bus);
   app.delivery.start();
+  initVest();
 
   // Load frequency library + policy config
   try {
@@ -125,6 +134,7 @@ async function init() {
     ]);
     app.frequencies = await freqResp.json();
     app.policyConfig = await configResp.json();
+    app.delivery.config = app.policyConfig;
     initFrequencySelector();
   } catch (e) {
     console.warn('Could not load config:', e);
@@ -138,6 +148,13 @@ async function init() {
     if (p.type === 'state_transition') {
       app.dashboard.addLogEntry(p.message, 'decision');
     }
+    if (p.type === 'sensor_status' && p.previousStatus === 'streaming' && p.status === 'disconnected') {
+      // Gone by itself or by hand: the button offers to connect again, and does not go on saying Connected.
+      const h10 = p.sensor === 'Polar H10', btn = document.getElementById(h10 ? 'btn-connect-h10' : 'btn-connect-muse');
+      btn.textContent = h10 ? 'Connect H10' : 'Connect Muse';
+      btn.classList.remove('connected');
+      updateStartButton();
+    }
     if (p.type === 'session_info') {
       const s = p;
       document.getElementById('current-state').textContent = s.state || 'IDLE';
@@ -146,7 +163,9 @@ async function init() {
       const tone = document.getElementById('current-frequency');
       if (s.frequency) tone.textContent = `${s.frequency.frequency_hz} Hz · ${s.frequency.name}`;
       tone.style.display = s.frequency ? '' : 'none';
+      if (app.sessionActive) showNow(s.phase === 'baseline' ? 'start' : s.frequency ? 'tone' : 'hold');
       showSessionLine(s.line);
+      document.getElementById('now-bar').classList.toggle('brief', document.getElementById('session-line').textContent.length < 80);
       if (s.cascade) {
         document.getElementById('cascade-info').textContent =
           `${s.cascade} (${(s.anchor || 0).toFixed(2)})`;
@@ -162,7 +181,10 @@ async function init() {
       app._baselineStats = p.baseline;
       app._classification = p.classification;
       showArrivalChip(p.classification);
+      const page = document.body, at = barsAt(), before = page.scrollHeight, nearBars = Math.abs(page.scrollTop - at) < 90;
       showArrivalSummary(p.classification);
+      if (nearBars) scrollPage(true); // the card asks something: let it come into view under the bars. No further: with the vest on, its words have to stay there
+      else if (page.scrollTop > at) page.scrollTop += page.scrollHeight - before; // further down: what is being looked at stays where it is
       app.dashboard.addLogEntry(`Arrival state classified: ${p.classification}`, 'system');
     }
     if (p.type === 'classification_shift') {
@@ -180,6 +202,16 @@ async function init() {
   // How things stand compared with this person's start (spec §5). The scores themselves never move.
   bus.subscribe('Aetheria_Coherence', (p) => {
     updateSinceStart(p.versusStart);
+  });
+
+  // A tone tried out by hand, outside a session: its name stands where the session's tone stands.
+  bus.subscribe('Aetheria_Audio', (p) => {
+    if (app.sessionActive) return;
+    const tone = document.getElementById('current-frequency'), on = p.action === 'play';
+    if (on) tone.textContent = `${p.frequency_hz} Hz · ${p.name}`;
+    tone.style.display = on ? '' : 'none';
+    document.body.classList.toggle('trying', on);
+    showNow(on ? 'trying' : 'idle');
   });
 
   // Initialize coherence panel
@@ -237,7 +269,8 @@ async function init() {
   });
   document.getElementById('btn-clear-yes').addEventListener('click', dismissSessionComplete);
   document.getElementById('btn-clear-no').addEventListener('click', () => askBeforeClearing(false));
-  document.getElementById('btn-stop-over').addEventListener('click', () => endSession());
+  document.getElementById('btn-stop-over').addEventListener('click', () => endSession()); // the one in the bar presses this one (index.html)
+  document.getElementById('btn-stop-tone').addEventListener('click', stopTone);
   initSoundSliders();
 
   // Set tagger URLs from constant (not hardcoded in HTML)
@@ -344,6 +377,22 @@ function updateStartButton() {
   const btn = document.getElementById('btn-start');
   // Stop is never locked, not even when both sensors have dropped.
   btn.disabled = !app.sessionActive && !(app.polarH10.isConnected || app.museAthena.isConnected);
+  // And what to do first, in words. Without Web Bluetooth the note under the header says it.
+  document.getElementById('now-next').textContent = !btn.disabled ? 'Ready. Press Start Session.'
+    : navigator.bluetooth ? 'First connect the H10 strap or the Muse headband.' : '';
+}
+
+/** What the bar above the panels shows: 'idle', 'trying', 'start', 'tone' or 'hold' (see .now-bar in index.html). */
+function showNow(what) {
+  const bar = document.getElementById('now-bar');
+  if (bar.dataset.now !== what) bar.dataset.now = what;
+}
+
+/** On a phone the page scrolls: at the start of a session to the time, the line and Stop, at its end back to the top. */
+const scrollPage = (toBars) => { document.body.scrollTop = toBars ? barsAt() : 0; };
+function barsAt() {
+  const above = document.querySelector('.info-bar');
+  return above.offsetTop + above.offsetHeight;
 }
 
 // --- Screen Wake Lock (prevents sleep during active sessions) ---
@@ -386,7 +435,7 @@ async function toggleSession() {
     // and FeatureEngine are created once at init(); without reset, z-scorer
     // calibration from the previous session's baseline persists and distorts
     // the new session's pre-calibration scores (symptom: GUT coherence stuck
-    // at ~0.05 with sd≈0.003 in session Joe-new-aetheria-session-2).
+    // at ~0.05 with sd≈0.003 in one recorded session).
     app.coherenceEngine.reset();
     app.featureEngine.reset();
     app.bcsEngine.reset();
@@ -402,9 +451,13 @@ async function toggleSession() {
     // Create and start the policy engine
     app.policy = new PolicyEngine(bus, app.policyConfig || {}, app.frequencies || []);
     app.policy.start();
+    tellPolicy();
 
     app.sessionActive = true;
+    document.body.classList.remove('trying');
     document.body.classList.add('in-session');
+    showNow('start');
+    scrollPage(true);
     app.dashboard.startSession();
     btn.textContent = 'Stop Session';
     btn.style.borderColor = 'var(--error)';
@@ -423,12 +476,18 @@ async function endSession(reason) {
   if (!app.sessionActive) return;
   app.sessionActive = false;
   document.body.classList.remove('in-session');
+  document.getElementById('current-frequency').style.display = 'none';
+  showNow('idle');
+  scrollPage(false);
   const btn = document.getElementById('btn-start');
   btn.textContent = 'Start Session';
   btn.style.borderColor = '';
   btn.style.color = '';
   updateStartButton();
   showSessionLine(null);
+  app.vestPanel.closeCard();
+  for (const id of ['tutorial-modal', 'links-modal', 'interval-lab-modal']) document.getElementById(id)?.classList.add('hidden'); // what lies open would cover the end card
+  document.querySelector('.app').inert = false;
   updateBaselineBannerPhase('idle');
   hideArrivalSummary();
 
@@ -516,10 +575,15 @@ function showSessionComplete(sessionData, message) {
   pendingSaved = false;
   askBeforeClearing(false);
   document.getElementById('session-complete-message').textContent = message;
+  const vest = vestSentences(vestReport(sessionData)).join('\n'); // one thing a line
+  document.getElementById('session-complete-vest').textContent = vest;
+  document.getElementById('session-complete-vest').classList.toggle('hidden', !vest);
   document.getElementById('tagger-export-confirm').classList.add('hidden');
   const modal = document.getElementById('session-complete-modal');
   modal.classList.remove('hidden');
   modal.scrollTop = 0;
+  document.querySelector('.app').inert = true; // the keyboard stays with the card
+  modal.querySelector('h1').focus();
 }
 
 /** "Start New Session" with nothing downloaded: ask first. */
@@ -547,6 +611,8 @@ function dismissSessionComplete() {
   pendingSessionData = null;
   app.recorder = null;
   document.getElementById('session-complete-modal').classList.add('hidden');
+  document.querySelector('.app').inert = !!document.querySelector('.modal-overlay:not(.hidden)'); // the guide may still be open
+  document.getElementById('btn-start').focus({ preventScroll: true });
 }
 
 function formatTime(sec) {
@@ -565,6 +631,7 @@ function initLiveMetrics() {
   // HR and RR from the Polar H10
   bus.subscribe('Aetheria_RR', (payload) => {
     // A strap without contact can go on repeating its last heart rate, with no beats in it.
+    if (countsThumps()) return;
     if (payload.hr_bpm && (payload.rr_ms || strapOn)) show('metric-hr', Math.round(payload.hr_bpm));
     if (payload.rr_ms) show('metric-rr', Math.round(payload.rr_ms));
   });
@@ -573,8 +640,8 @@ function initLiveMetrics() {
   bus.subscribe('Aetheria_Features', (p) => {
     if (p.type !== 'all_features') return;
     strapOn = p.sensors.strap !== 'off';
-    if (!strapOn) { show('metric-hr', '--'); show('metric-rr', '--'); }
-    show('metric-breath', p.respiration?.breathRate ? p.respiration.breathRate.toFixed(0) : '--');
+    if (!strapOn || countsThumps()) { show('metric-hr', '--'); show('metric-rr', '--'); }
+    show('metric-breath', !countsThumps() && p.respiration?.breathRate ? p.respiration.breathRate.toFixed(0) : '--');
     headbandOn = p.sensors.headband === 'good';
     show('metric-eeg-quality', p.sensors.headband === 'off' ? '--' : `${p.sensors.eeg.count} of 4`);
     show('metric-eeg-unit', { noisy: 'too noisy to read', 'not touching': 'not on the head' }[p.sensors.headband] ?? 'touching');
@@ -585,6 +652,49 @@ function initLiveMetrics() {
   bus.subscribe('Aetheria_PPG', (payload) => {
     show('metric-ppg', headbandOn && payload.heartRate ? payload.heartRate : '--');
   });
+}
+
+// --- The vest ---
+
+const VEST_MODE_KEY = 'aetheria_vest_mode';
+const VEST_MODES = ['off', 'tone', 'flow', 'hug'];
+const VEST_CLEARS_SEC = 95; // this long after Flow or Hug has stopped, nothing of it is left in the readings
+const vestNow = { on: false, leads: false, trusted: true, ledAt: -Infinity };
+
+/** The strap may be counting the vest's own thumps as heartbeats. */
+const countsThumps = () => vestNow.leads && !vestNow.trusted;
+/** Is what is measured now, or was up to a moment ago, measured under Flow or Hug? */
+const withVest = () => vestNow.leads || performance.now() / 1000 - vestNow.ledAt < VEST_CLEARS_SEC;
+const tellPolicy = () => app.policy?.setVest({ on: vestNow.on, leads: vestNow.leads });
+
+/** Choose what the vest does. Only what the person chose is remembered. */
+function setVestMode(mode) {
+  Object.assign(vestNow, { on: mode !== 'off', leads: false, trusted: true });
+  app.vestPanel.setMode(mode);
+  app.vest.setMode(mode); // says at once what it will do
+  tellPolicy();
+}
+
+function initVest() {
+  app.vest = new VestController({ bus, delivery: app.delivery });
+  const choose = (mode) => {
+    try { localStorage.setItem(VEST_MODE_KEY, mode); } catch {}
+    setVestMode(mode);
+    app.dashboard.addLogEntry(`Vest: ${mode[0].toUpperCase()}${mode.slice(1)}`, 'system');
+  };
+  app.vestPanel = new VestPanel(bus, { choose, easeOff: () => app.vest.easeOff() });
+  document.getElementById('vest-bar').classList.remove('hidden'); // hidden until something answers it
+  bus.subscribe('Aetheria_Vest', (p) => {
+    vestNow.leads = p.voice === 'flow' || p.voice === 'hug';
+    vestNow.trusted = p.heartTrusted !== false;
+    if (vestNow.leads) vestNow.ledAt = p.timestamp;
+    tellPolicy();
+  });
+  bus.subscribe('Aetheria_Coherence', () => document.getElementById('with-vest').classList.toggle('hidden', !withVest()));
+
+  let saved = null;
+  try { saved = localStorage.getItem(VEST_MODE_KEY); } catch {}
+  setVestMode(VEST_MODES.includes(saved) && hasRead() ? saved : 'off');
 }
 
 // --- Data Flow Monitor ---
@@ -607,10 +717,9 @@ function initDataFlowMonitor() {
     for (const stream of streams) {
       const shortName = stream.replace('Aetheria_', '');
       const count = counters[stream];
-      const color = count > 0 ? '#00e676' : 'rgba(255,255,255,0.2)';
-      parts.push(`<span style="color:${color}">${shortName}:${count}</span>`);
+      parts.push(`<span${count > 0 ? ' class="on"' : ''}>${shortName}:${count}</span>`);
     }
-    flowEl.innerHTML = parts.join(' &middot; ');
+    flowEl.innerHTML = parts.join(' ');
   }, 1000);
 }
 
@@ -656,16 +765,23 @@ function initIntervalLab() {
 
 // --- Frequency Selector (Phase 4: manual delivery test) ---
 
+async function stopTone() {
+  // In a session the vest would begin again by itself. Stop means stop: it stays off until it is chosen again.
+  if (app.sessionActive && vestNow.on) { setVestMode('off'); app.dashboard.addLogEntry('Vest: Off', 'system'); }
+  await app.delivery.stopPlayback();
+  app.dashboard.addLogEntry('Playback stopped', 'system');
+}
+
 function initFrequencySelector() {
   const container = document.getElementById('freq-selector');
   if (!container || !app.frequencies) return;
 
   const select = document.createElement('select');
-  select.style.cssText = 'background:#111128;color:#fff;border:1px solid rgba(255,255,255,0.15);padding:3px 6px;font:inherit;font-size:10px;border-radius:3px;';
+  select.setAttribute('aria-label', 'Tone to try');
 
   const opt0 = document.createElement('option');
   opt0.value = '';
-  opt0.textContent = 'Select frequency...';
+  opt0.textContent = 'Try a tone…';
   select.appendChild(opt0);
 
   // Group by regime with Seed/Bloom labels
@@ -687,31 +803,27 @@ function initFrequencySelector() {
   }
 
   const playBtn = document.createElement('button');
-  playBtn.className = 'btn';
+  playBtn.className = 'btn btn-play';
   playBtn.textContent = 'Play';
-  playBtn.style.cssText = 'font-size:10px;padding:3px 8px;margin-left:4px;color:var(--success);border-color:var(--success);';
 
   const stopBtn = document.createElement('button');
   stopBtn.className = 'btn';
   stopBtn.textContent = 'Stop';
-  stopBtn.style.cssText = 'font-size:10px;padding:3px 8px;margin-left:4px;color:var(--error);border-color:var(--error);';
+  stopBtn.title = 'Stop the tone';
 
   const hbBtn = document.createElement('button');
-  hbBtn.className = 'btn';
+  hbBtn.className = 'btn btn-beat';
   hbBtn.textContent = 'Heartbeat';
-  hbBtn.style.cssText = 'font-size:10px;padding:3px 8px;margin-left:4px;color:var(--warning);border-color:var(--warning);';
+  hbBtn.title = 'Play the closing heartbeat';
 
   playBtn.onclick = async () => {
-    if (!select.value) return;
+    if (!select.value) { select.focus(); try { select.showPicker(); } catch {} return; } // no tone chosen yet: show them
     const freq = JSON.parse(select.value);
     await app.delivery.playFrequency(freq);
     app.dashboard.addLogEntry(`Playing ${freq.frequency_hz} Hz (${freq.regime} · ${freq.name})`, 'decision');
   };
 
-  stopBtn.onclick = async () => {
-    await app.delivery.stopPlayback();
-    app.dashboard.addLogEntry('Playback stopped', 'system');
-  };
+  stopBtn.onclick = stopTone;
 
   hbBtn.onclick = async () => {
     await app.delivery.playHeartbeat();
@@ -830,13 +942,16 @@ function updateSinceStart(versus) {
   const moved = words.filter(([, w]) => w !== 'close');
   ind.classList.remove('cvb-green', 'cvb-amber');
   ind.classList.add(moved.some(([, w]) => w === 'lower') ? 'cvb-amber' : 'cvb-green');
-  document.getElementById('cvb-label').textContent = 'Since your start: ' +
+  document.getElementById('cvb-label').textContent = `Since your start${withVest() ? ', with the vest' : ''}: ` +
     (moved.length ? moved.map(([r, w]) => `${r} ${w}`).join(', ') : 'close to where you were');
 }
 
 /** One plain line under the header: why nothing is playing, or what to check. */
+let lineAt = -Infinity; // when there was last something to say
 function showSessionLine(text) {
-  const el = document.getElementById('session-line');
+  const el = document.getElementById('session-line'), now = performance.now() / 1000;
+  if (text) lineAt = now;
+  else if (app.sessionActive && vestNow.leads && now - lineAt < 10) return; // a strap that hears the vest comes and goes: the line does not blink with it
   el.textContent = text || '';
   el.classList.toggle('hidden', !text);
 }

@@ -8,6 +8,9 @@
 
 import { SCORE_VERSION } from '../coherence/coherence-vector.js';
 
+// What the vest does in this file. Raise it when Flow or Hug starts to behave differently, so old and new are told apart.
+export const VEST_VERSION = 3; // 3: Flow follows a clear wave that is slower than the vest (reason: following), 2: seen.withVest is measured against the swell itself (vest/in-step.js), 1: against the breathing rate
+
 export class SessionRecorder {
   constructor(bus, sessionId, userId) {
     this.bus = bus;
@@ -228,6 +231,25 @@ export class SessionRecorder {
         rationale: p.rationale ?? null,
         classification_at_fire: p.classification_at_fire ?? this._currentClassification,
         baseline_ref: p.baseline_ref ?? null,
+      });
+    });
+
+    // The vest: one row a second while it is not Off. A session without it has no such stream.
+    this._sub('Aetheria_Vest', (p) => {
+      if (!p.mode || p.mode === 'off') return;
+      this._metadata.vest = { mode: p.mode, device: 'woojer_vest_4', version: VEST_VERSION };
+      (this._streams.vest ??= []).push({
+        t: this._relTime(p.timestamp),
+        mode: p.mode,
+        state: p.state ?? null,
+        voice: p.voice ?? null,       // what sounded: off, tone, flow or hug
+        pace: round(p.pace, 2),       // breaths or beats a minute
+        phase: round(p.phase01, 3),   // place in the breath or beat, 0 to 1
+        level: round(p.level, 2),
+        reason: p.reason ?? null,
+        seen: p.seen ? { ...p.seen } : null,
+        trusted: p.heartTrusted !== false, // false: the strap may be counting the vest, HEART and GUT are not read
+        thumps: (p.thumps ?? []).map((x) => round(x - this._startTime, 3)), // when each LUB was played
       });
     });
 

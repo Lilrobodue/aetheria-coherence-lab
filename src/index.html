@@ -15,20 +15,23 @@
       --bg-primary: #0a0a14;
       --bg-secondary: #0d0d1a;
       --bg-panel: #111128;
-      --border: rgba(255,255,255,0.08);
-      --text-primary: rgba(255,255,255,0.9);
-      --text-secondary: rgba(255,255,255,0.6);
-      --text-dim: rgba(255,255,255,0.35);
+      --border: rgba(255,255,255,0.12);
+      --text-primary: rgba(255,255,255,0.92);
+      --text-secondary: rgba(255,255,255,0.76);
+      --text-dim: rgba(255,255,255,0.6);
       --gut-color: #ff9800;
       --heart-color: #4caf50;
       --head-color: #42a5f5;
-      --accent: #7c4dff;
+      --accent: #7c4dff;       /* lines and fills */
+      --accent-text: #a58aff;  /* the same violet, light enough to read */
       --success: #00e676;
       --warning: #ffc107;
       --error: #ff5252;
     }
 
     * { margin: 0; padding: 0; box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 
     html, body {
       font-family: 'Consolas', 'SF Mono', 'Fira Code', monospace;
@@ -45,6 +48,8 @@
       overflow: hidden;
     }
 
+    body { position: relative; } /* so the unseen checkboxes scroll with it, and cannot make the page itself slide */
+
     .app {
       display: flex;
       flex-direction: column;
@@ -57,61 +62,91 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 6px 14px;
       padding: 6px 16px;
       background: var(--bg-secondary);
       border-bottom: 1px solid var(--border);
       flex-shrink: 0;
     }
-    .header-title { font-size: 13px; font-weight: bold; letter-spacing: 2px; color: var(--accent); }
-    .header-title { white-space: nowrap; margin-right: 16px; }
-    .header-controls { display: flex; gap: 8px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+    .header-title { font-size: 14px; font-weight: bold; letter-spacing: 0.5px; color: var(--accent-text); white-space: nowrap; }
+    .header-controls { display: flex; flex: 1; gap: 6px 10px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
     .header .btn { white-space: nowrap; }
-    #freq-selector { white-space: nowrap; }
-    #freq-selector select { max-width: 200px; }
-    .btn {
-      padding: 5px 12px; border: 1px solid var(--border); border-radius: 3px;
-      background: var(--bg-panel); color: var(--text-primary); font-family: inherit;
-      font-size: 11px; cursor: pointer; transition: all 0.2s;
+    .btn-group { display: flex; gap: 6px; }
+    #freq-selector { display: flex; gap: 6px; }
+    #freq-selector select {
+      width: 132px; min-height: 32px; padding: 4px 6px; background: var(--bg-panel); color: var(--text-primary);
+      border: 1px solid rgba(255,255,255,0.22); border-radius: 4px; font: inherit; font-size: 12px;
     }
-    .btn:hover { border-color: var(--accent); }
-    .btn:disabled { opacity: 0.3; cursor: not-allowed; }
+    .btn {
+      min-height: 32px; padding: 5px 10px; border: 1px solid rgba(255,255,255,0.22); border-radius: 4px;
+      background: var(--bg-panel); color: var(--text-primary); font-family: inherit;
+      font-size: 12px; cursor: pointer; transition: border-color 0.2s, background 0.2s, color 0.2s;
+    }
+    @media (hover: hover) { .btn:hover:not(:disabled) { border-color: var(--accent-text); } }
+    .btn:disabled { color: rgba(255,255,255,0.55); border-color: rgba(255,255,255,0.18); cursor: not-allowed; }
     .btn.btn-connect { border-color: var(--success); color: var(--success); }
     .btn.btn-connect.connected { background: rgba(0,230,118,0.15); }
-    .btn.btn-start { border-color: var(--warning); color: var(--warning); }
-    .btn.btn-start:hover:not(:disabled) { background: rgba(255,193,7,0.15); }
+    .btn.btn-connect:disabled { border-color: rgba(0,230,118,0.3); color: rgba(255,255,255,0.55); }
+    .btn.btn-start { min-width: 112px; }
+    .btn.btn-start:not(:disabled) { border-color: var(--warning); color: var(--warning); background: rgba(255,193,7,0.12); font-weight: bold; }
+    @media (hover: hover) { .btn.btn-start:hover:not(:disabled) { background: rgba(255,193,7,0.22); } }
+    /* Ending a session looks the same wherever it stands. Nothing else on the page is filled red. */
+    body.in-session #btn-start, .btn.btn-stop { background: #2a1018; border-color: var(--error); color: #ff8080 !important; font-weight: bold; }
+    .btn.btn-play { border-color: rgba(0,230,118,0.5); color: var(--success); }
+    .btn.btn-beat { border-color: rgba(255,193,7,0.5); color: var(--warning); }
 
     /* Closing-heartbeat strength slider (Woojer feedback strength) */
     .hug-slider {
-      display: flex; align-items: center; gap: 6px;
-      padding: 4px 10px;
-      border: 1px solid var(--border); border-radius: 3px;
+      display: flex; align-items: center; gap: 8px;
+      min-height: 32px; padding: 0 10px;
+      border: 1px solid var(--border); border-radius: 4px;
       background: var(--bg-panel);
-      font-size: 11px; color: var(--text-secondary);
+      font-size: 12px; color: var(--text-secondary);
     }
     .hug-slider input[type=range] {
       -webkit-appearance: none; appearance: none;
-      width: 64px; height: 18px; background: transparent;
-      accent-color: var(--accent);
+      width: 72px; height: 30px; background: transparent; cursor: pointer;
     }
-    .hug-slider .hug-label { color: var(--text-dim); }
+    /* A track that can be seen, and a knob a finger can find */
+    input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: rgba(255,255,255,0.3); }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -7px; border-radius: 50%; background: var(--accent-text); }
+    input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: rgba(255,255,255,0.3); }
+    input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 50%; background: var(--accent-text); }
     .hug-slider .hug-value {
       color: var(--text-primary); min-width: 30px;
       font-variant-numeric: tabular-nums; text-align: right;
     }
 
-    /* Info bar: status + data flow + session in one row */
-    .info-bar {
-      display: flex; align-items: center; gap: 16px; padding: 4px 16px;
-      background: var(--bg-secondary); border-bottom: 1px solid var(--border);
-      font-size: 10px; color: var(--text-secondary); flex-shrink: 0; flex-wrap: wrap;
+    /* A laptop's width: a little tighter, and all of it stands in one row */
+    @media (min-width: 1381px) and (max-width: 1580px) {
+      .header { gap: 6px 10px; }
+      .header-controls { gap: 6px 8px; }
+      .header .btn { padding: 5px 7px; }
+      .header .btn-start { min-width: 102px; }
+      .hug-slider { padding: 0 8px; gap: 6px; }
+      .hug-slider input[type=range] { width: 60px; }
+      #freq-selector select { width: 122px; }
     }
-    .sensor-status { display: flex; align-items: center; gap: 4px; }
-    .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-dim); }
+
+    /* Info bar: status + data flow + state. Numbers keep their width, so nothing beside them moves */
+    .info-bar {
+      display: flex; align-items: center; gap: 2px 18px; padding: 4px 16px; min-height: 30px;
+      background: var(--bg-secondary); border-bottom: 1px solid var(--border);
+      font-size: 12px; color: var(--text-secondary); flex-shrink: 0; flex-wrap: wrap;
+    }
+    .sensor-status { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+    #status-polar-h10 { min-width: 17ch; }
+    #status-muse-s-athena { min-width: 18ch; }
+    #data-flow { display: flex; flex-wrap: wrap; gap: 0 1ch; }
+    #data-flow span { min-width: 8ch; color: var(--text-dim); }
+    #data-flow span.on { color: var(--success); }
+    #current-state { display: inline-block; min-width: 9ch; }
+    #state-time { display: inline-block; min-width: 5ch; }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-dim); }
     .dot-streaming { background: var(--success); }
-    .dot-connecting { background: var(--warning); animation: pulse 1s infinite; }
+    .dot-connecting { background: var(--warning); animation: pulse 2s ease-in-out infinite; }
     .dot-error { background: var(--error); }
-    @keyframes pulse { 50% { opacity: 0.3; } }
-    .info-sep { color: var(--border); }
+    @keyframes pulse { 50% { opacity: 0.45; } }
     .session-item .label { color: var(--text-dim); }
     .session-item .value { color: var(--text-primary); font-weight: bold; }
 
@@ -134,7 +169,7 @@
     }
 
     .panel-title {
-      font-size: 10px; text-transform: uppercase; letter-spacing: 1.5px;
+      font-size: 12px; text-transform: uppercase; letter-spacing: 1.5px;
       color: var(--text-dim); margin-bottom: 6px; padding-bottom: 4px;
       border-bottom: 1px solid var(--border); flex-shrink: 0;
     }
@@ -154,45 +189,62 @@
     .metrics-row { display: flex; gap: 6px; flex-shrink: 0; padding: 6px 0; }
     .metric-card {
       flex: 1; background: var(--bg-secondary); border: 1px solid var(--border);
-      border-radius: 3px; padding: 6px; text-align: center;
+      border-radius: 4px; padding: 6px 4px; text-align: center; min-width: 0;
     }
-    .metric-label { font-size: 8px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px; }
-    .metric-value { font-size: 18px; font-weight: bold; margin-top: 2px; }
-    .metric-unit { font-size: 8px; color: var(--text-dim); }
+    .metric-label { font-size: 12px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.5px; }
+    .metric-value { font-size: 22px; line-height: 1.25; font-weight: bold; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .metric-unit { font-size: 12px; color: var(--text-dim); }
 
     /* Transition log */
     .log-section { flex-shrink: 0; max-height: 120px; overflow-y: auto; }
-    .log-entry { display: flex; gap: 8px; padding: 2px 0; font-size: 10px; }
+    .log-entry { display: flex; gap: 10px; padding: 2px 0; font-size: 12px; line-height: 1.4; }
     .log-time { color: var(--text-dim); min-width: 40px; }
     .log-msg { color: var(--text-secondary); }
     .log-sensor .log-msg { color: var(--heart-color); }
-    .log-system .log-msg { color: var(--accent); }
+    .log-system .log-msg { color: var(--accent-text); }
     .log-error .log-msg { color: var(--error); }
 
-    .ble-warning { display: none; padding: 12px; margin: 8px; background: rgba(255,82,82,0.1); border: 1px solid var(--error); border-radius: 4px; color: var(--error); text-align: center; font-size: 12px; }
+    .ble-warning { display: none; padding: 12px; margin: 8px; background: rgba(255,82,82,0.1); border: 1px solid var(--error); border-radius: 4px; color: #ff8080; text-align: center; font-size: 15px; }
     .ble-warning.visible { display: block; }
 
     .hidden { display: none !important; }
 
-    /* Baseline banner (spec §5): visible only during the baseline window. */
-    .baseline-banner {
-      display: none;
-      background: linear-gradient(90deg, rgba(124,77,255,0.12), rgba(124,77,255,0.04));
-      border-bottom: 1px solid rgba(124,77,255,0.3);
-      color: var(--text-primary);
-      padding: 10px 16px;
-      font-size: 12px;
-      letter-spacing: 0.5px;
-      align-items: center;
-      gap: 16px;
+    /* What happens now: the time, one line, and Stop. It keeps its height, whatever it says.
+       data-now: idle, trying (a tone by hand), start (the baseline), tone, hold (no tone). main.js sets it. Without it (this page
+       with the scripts of an older version, for the minutes an update takes) all of the bar shows, as it always did */
+    .session-bars { display: flex; flex-wrap: wrap; flex-shrink: 0; background: var(--bg-secondary); border-bottom: 1px solid var(--border); }
+    .now-bar {
+      flex: 1 1 560px; min-width: 0; min-height: 80px; padding: 6px 16px; align-content: center;
+      display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: 'time main side stop' 'time under side stop';
     }
-    .baseline-banner.visible { display: flex; }
-    .baseline-banner .bb-label { color: var(--accent); font-weight: bold; letter-spacing: 1.5px; text-transform: uppercase; font-size: 10px; }
-    .baseline-banner .bb-msg { flex: 1; color: var(--text-secondary); }
-    .baseline-banner .bb-countdown { font-variant-numeric: tabular-nums; font-weight: bold; color: var(--accent); }
-    .baseline-banner .bb-sq { display: flex; gap: 6px; align-items: center; font-size: 10px; color: var(--text-dim); }
+    .now-time { grid-area: time; align-self: center; text-align: center; min-width: 76px; margin-right: 20px; }
+    .now-time .label { display: block; font-size: 12px; color: var(--text-dim); }
+    #session-time { font-size: 26px; line-height: 1.15; font-weight: bold; font-variant-numeric: tabular-nums; }
+    .now-say, .baseline-banner.visible { display: contents; }
+    .now-next, .now-tone, .bb-msg { grid-area: main; align-self: center; font-size: 18px; line-height: 24px; color: var(--text-primary); }
+    .now-tone { font-weight: bold; }
+    .now-under { grid-area: under; min-height: 20px; font-size: 14px; line-height: 20px; }
+    .now-bar [id^="btn-stop-"] { display: none; grid-area: stop; align-self: center; min-height: 48px; margin-left: 20px; padding: 8px 18px; font-size: 15px; }
+    .now-bar:is([data-now="idle"], [data-now="trying"]) :is(.now-time, .now-under), .now-bar:not([data-now="idle"]) .now-next { display: none; }
+    .now-bar[data-now="idle"] .now-next { grid-row: 1 / -1; }
+    .now-bar[data-now="idle"]:has(.now-next:empty) { display: none; }
+    .now-bar[data-now="hold"] .now-under { grid-area: 1 / main / 3 / main; align-self: center; }
+    .now-bar[data-now="hold"] .session-line { font-size: 16px; line-height: 22px; }
+    /* Room enough for the whole of it: Stop stands beside the time and the line, large. The one above only keeps its place */
+    @media (min-width: 1280px) and (min-height: 501px) {
+      body.in-session #btn-stop-now, body.trying #btn-stop-tone { display: block !important; }
+      body.in-session #btn-start { background: var(--bg-panel); font-weight: normal; }
+    }
+
+    /* The baseline (spec §5) */
+    .baseline-banner { display: none; }
+    .bb-head { grid-area: side; align-self: center; display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; max-width: 132px; margin-left: 20px; }
+    .baseline-banner .bb-label { color: var(--accent-text); font-weight: bold; letter-spacing: 1.5px; text-transform: uppercase; font-size: 12px; }
+    .baseline-banner .bb-countdown { font-variant-numeric: tabular-nums; font-weight: bold; color: var(--accent-text); font-size: 15px; white-space: nowrap; }
+    #bb-countdown-value { display: inline-block; min-width: 3ch; text-align: right; }
+    .baseline-banner .bb-sq { display: flex; gap: 6px; align-items: center; }
     .sq-pip {
-      width: 8px; height: 8px; border-radius: 50%;
+      width: 10px; height: 10px; border-radius: 50%;
       background: var(--text-dim); border: 1px solid rgba(255,255,255,0.15);
     }
     .sq-pip.sq-good { background: var(--success); }
@@ -208,13 +260,13 @@
       border-radius: 12px;
       background: rgba(124,77,255,0.15);
       border: 1px solid rgba(124,77,255,0.35);
-      font-size: 10px;
+      font-size: 12px;
       color: var(--text-primary);
-      letter-spacing: 0.5px;
+      white-space: nowrap;
     }
     .arrival-chip.visible { display: inline-flex; }
-    .arrival-chip .ac-label { color: var(--text-dim); text-transform: uppercase; letter-spacing: 1.2px; }
-    .arrival-chip .ac-value { font-weight: bold; color: var(--accent); }
+    .arrival-chip .ac-label { color: var(--text-secondary); }
+    .arrival-chip .ac-value { font-weight: bold; color: var(--accent-text); }
     .arrival-chip.c-regulated_active { background: rgba(0,230,118,0.12); border-color: rgba(0,230,118,0.35); }
     .arrival-chip.c-regulated_active .ac-value { color: var(--success); }
     .arrival-chip.c-regulated_stable { background: rgba(66,165,245,0.12); border-color: rgba(66,165,245,0.35); }
@@ -228,12 +280,12 @@
 
     /* Live coherence-vs-baseline indicator. */
     .cvb-indicator {
-      display: none; align-items: center; gap: 4px;
-      padding: 2px 8px; border-radius: 10px; font-size: 10px;
-      background: rgba(255,255,255,0.04);
+      display: none; align-items: baseline; gap: 8px;
     }
     .cvb-indicator.visible { display: inline-flex; }
-    .cvb-indicator .cvb-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-dim); }
+    /* One thing at a time: what to check comes first. In a quiet hold there is room for both */
+    .now-bar:not([data-now="hold"].brief) .session-line:not(.hidden) ~ .cvb-indicator { display: none; }
+    .cvb-indicator .cvb-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-dim); flex-shrink: 0; }
     .cvb-indicator.cvb-green .cvb-dot { background: var(--success); }
     .cvb-indicator.cvb-amber .cvb-dot { background: var(--warning); }
     .cvb-indicator .cvb-label { color: var(--text-secondary); }
@@ -242,32 +294,85 @@
     .arrival-summary {
       grid-column: 1 / -1; background: var(--bg-panel);
       border-bottom: 1px solid rgba(124,77,255,0.3); padding: 12px 16px;
-      display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font-size: 12px;
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font-size: 14px; line-height: 1.45;
     }
-    .arrival-summary .as-title { color: var(--accent); font-weight: bold; letter-spacing: 1.5px; text-transform: uppercase; font-size: 10px; }
+    .arrival-summary .as-title { color: var(--accent-text); font-weight: bold; letter-spacing: 1.5px; text-transform: uppercase; font-size: 12px; }
     .arrival-summary .as-measured { color: var(--text-primary); }
     .arrival-summary .as-tagline { color: var(--text-primary); }
     .arrival-summary .as-protocol { color: var(--text-secondary); }
     .arrival-summary .as-actions { display: flex; gap: 8px; margin-left: auto; }
-    .arrival-summary .btn-accept { border-color: var(--success); color: var(--success); }
+    .arrival-summary .btn-accept { min-height: 40px; min-width: 88px; font-size: 14px; border-color: var(--success); color: var(--success); background: rgba(0,230,118,0.1); }
     .arrival-summary select.override-select {
       background: var(--bg-panel); color: var(--text-primary);
-      border: 1px solid var(--border); border-radius: 3px;
-      padding: 6px 10px; font-family: inherit; font-size: 12px; min-width: 0;
+      border: 1px solid rgba(255,255,255,0.22); border-radius: 4px; min-height: 40px;
+      padding: 6px 10px; font-family: inherit; font-size: 14px; min-width: 0;
     }
     .has-arrival { grid-template-rows: auto 1fr; }
 
-    /* What the session is doing when no tone plays */
-    .session-line {
-      flex-shrink: 0; padding: 10px 16px; font-size: 13px; color: var(--text-primary);
-      background: rgba(124,77,255,0.10); border-bottom: 1px solid rgba(124,77,255,0.3);
+    /* The vest: the choice stays in reach, its panel lies in the page below */
+    .vest-bar {
+      display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; flex-shrink: 0;
+      padding: 3px 16px;
     }
+    .vest-modes { display: flex; align-items: center; border: 0; min-width: 0; }
+    .vest-modes legend { float: left; margin-right: 10px; font-size: 13px; color: var(--text-secondary); }
+    .vest-modes input { position: absolute; opacity: 0; pointer-events: none; }
+    .vest-modes label {
+      display: flex; align-items: center; justify-content: center; min-width: 56px; min-height: 40px; padding: 0 10px;
+      border: 1px solid rgba(255,255,255,0.22); margin-left: -1px; background: var(--bg-panel);
+      color: var(--text-secondary); font-size: 13px; cursor: pointer; transition: color 0.2s, background 0.2s;
+    }
+    .vest-modes legend + label { border-radius: 4px 0 0 4px; }
+    .vest-modes label:last-of-type { border-radius: 0 4px 4px 0; }
+    .vest-modes label:hover { color: var(--text-primary); }
+    .vest-modes label:has(:checked) { background: rgba(124,77,255,0.28); border-color: #a58aff; color: #fff; position: relative; z-index: 1; }
+    .vest-modes label:has(:focus-visible) { outline: 2px solid #fff; outline-offset: 2px; z-index: 2; }
+    .vest-ease { border-color: #ffc9a0; color: #ffc9a0; min-height: 40px; font-size: 13px; white-space: nowrap; }
+    .btn.vest-ease:disabled { color: rgba(255,201,160,0.65); border-color: rgba(255,201,160,0.3); }
+    .vest-ease:hover:not(:disabled) { border-color: #ffc9a0; background: rgba(255,201,160,0.12); }
+    .vest-panel {
+      grid-column: 1 / -1; background: var(--bg-primary); padding: 8px 16px;
+      display: grid; grid-template-columns: 200px minmax(0, 1.4fr) minmax(0, 1fr); gap: 4px 24px; align-items: start;
+    }
+    /* Each of these lines changes while the vest plays. Each keeps the room of its longest text (see --v-...), so the page below stays still. */
+    .vest-panel { --v-line: 3; --v-words: 4; --v-seen: 2; }
+    @media (min-width: 1280px) { .vest-panel { --v-line: 2; } }
+    @media (min-width: 769px) and (max-width: 980px) { .vest-panel { --v-line: 4; --v-words: 6; --v-seen: 3; } }
+    .vest-torus { width: 200px; height: 112px; display: block; grid-row: span 2; align-self: start; }
+    .vest-pace { font-size: 20px; line-height: 26px; font-weight: bold; color: #ffc9a0; font-variant-numeric: tabular-nums; }
+    .vest-line { font-size: 14px; line-height: 20px; min-height: calc(20px * var(--v-line)); color: var(--text-primary); margin-top: 2px; }
+    .vest-words { min-height: calc(20px * var(--v-words) + 4px); }
+    .vest-how { font-size: 14px; line-height: 20px; color: var(--text-primary); }
+    .vest-care { font-size: 14px; line-height: 20px; color: #ffc9a0; margin-top: 4px; }
+    .vest-seen, .vest-more { grid-column: 2 / -1; font-size: 13px; line-height: 20px; color: var(--text-secondary); }
+    .vest-seen { min-height: calc(20px * var(--v-seen)); }
+    .vest-more { font-size: 14px; }
+    .vest-foot { grid-column: 2 / -1; align-self: start; }
+    .vest-more summary { cursor: pointer; color: #b39dff; width: fit-content; list-style: none; }
+    .vest-more summary::-webkit-details-marker { display: none; }
+    .vest-more summary::before { content: '\25B8'; margin-right: 8px; }
+    .vest-more[open] summary::before { content: '\25BE'; }
+    .vest-more p { max-width: 90ch; margin-top: 8px; }
+    .vest-more a { color: #b39dff; }
+    .vest-more button { background: none; border: 0; color: #b39dff; font: inherit; text-decoration: underline; cursor: pointer; padding: 0; }
+    body.in-session .vest-check-link { display: none; } /* two vest voices at once would be one too many */
+    /* The rings keep their room: in a low window this part scrolls */
+    .has-vest { grid-template-rows: auto minmax(460px, 1fr); overflow-y: auto; }
+    .has-vest.has-arrival { grid-template-rows: auto auto minmax(460px, 1fr); }
+    @media (min-width: 769px) { .coherence-section { min-height: 213px; } .log-section { flex-shrink: 1; min-height: 48px; } } /* the log gives way first */
+    #vest-card-modal h1:focus { outline: none; }
+    #vest-card-modal .modal-btn { margin-top: 0; }
+    #vest-card-modal .modal-content { margin: 0 auto; }
+    #vest-card-modal h1 { margin-bottom: 16px; }
+
+    /* What the session is doing when no tone plays */
+    .session-line { color: var(--text-primary); }
 
     /* Stop stays in reach when the guide or another page is open over a running session */
     #btn-stop-over {
       display: none; position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom, 0px));
       transform: translateX(-50%); z-index: 10000; min-height: 48px; padding: 12px 28px;
-      background: #2a1018; border-color: var(--error); color: var(--error); font-size: 14px; border-radius: 6px;
+      font-size: 15px; border-radius: 6px;
     }
     body.in-session:has(.modal-overlay:not(.hidden)) #btn-stop-over { display: block; }
     body.in-session .modal-overlay { padding-bottom: 88px; }
@@ -277,10 +382,14 @@
       display: flex; flex-direction: column; gap: 12px; margin-top: 24px;
     }
     .session-action-btn { width: 100%; text-align: center; }
-    .btn-tagger { border-color: var(--success); color: var(--success); }
-    .btn-tagger:hover { background: rgba(0, 230, 118, 0.15); }
-    .btn-dismiss { border-color: var(--text-dim); color: var(--text-secondary); }
-    .btn-dismiss:hover { background: rgba(255, 255, 255, 0.05); }
+    .session-complete-actions .modal-btn { margin-top: 0; }
+    .modal-btn.btn-tagger { border-color: var(--success); color: var(--success); }
+    .modal-btn.btn-tagger:hover { background: rgba(0, 230, 118, 0.15); }
+    .modal-btn.btn-dismiss { border-color: rgba(255,255,255,0.3); color: var(--text-secondary); background: none; }
+    .modal-btn.btn-dismiss:hover { background: rgba(255, 255, 255, 0.06); }
+    #session-complete-modal h1:focus { outline: none; }
+    #session-complete-message { font-size: 17px; }
+    #session-complete-vest { white-space: pre-line; padding: 12px 14px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px; } /* one thing a line */
     .tagger-confirm {
       margin-top: 24px; padding: 16px;
       background: rgba(0, 230, 118, 0.08);
@@ -302,7 +411,7 @@
       position: fixed;
       top: 0; left: 0; right: 0; bottom: 0;
       z-index: 9999;
-      background: rgba(10, 10, 20, 0.97);
+      background: var(--bg-primary);
       display: flex;
       align-items: flex-start;
       justify-content: center;
@@ -315,35 +424,54 @@
     .modal-overlay.hidden { display: none; }
 
     .modal-content {
-      max-width: 640px;
+      max-width: 720px;
       width: 100%;
-      padding: 48px 32px;
-      margin: 40px auto;
-      line-height: 1.75;
+      padding: 32px 32px 48px;
+      margin: 24px auto;
+      line-height: 1.65;
     }
+    /* Title and Close stay in sight while a long page is read */
+    .modal-top {
+      position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      margin: 0 0 16px; padding: 10px 0; background: var(--bg-primary); border-bottom: 1px solid var(--border);
+    }
+    .modal-content:has(> .modal-top) { padding-top: 0; margin-top: 0; }
+    .modal-content .modal-top h1 { margin: 0; text-align: left; }
+    .modal-top h1:focus { outline: none; }
+    .modal-x { min-height: 44px; min-width: 76px; font-size: 14px; flex-shrink: 0; }
     .modal-content h1 {
       font-size: 20px;
+      line-height: 1.35;
       font-weight: bold;
-      color: var(--accent);
-      letter-spacing: 2px;
-      margin-bottom: 28px;
+      color: var(--accent-text);
+      letter-spacing: 1px;
+      margin-bottom: 20px;
       text-align: center;
     }
     .modal-content h2 {
-      font-size: 15px;
+      font-size: 17px;
+      line-height: 1.4;
       font-weight: bold;
       color: var(--text-primary);
       margin-top: 28px;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
     }
     .modal-content p {
-      font-size: 13px;
+      font-size: 15px;
       color: var(--text-secondary);
       margin-bottom: 14px;
     }
+    .modal-content p strong { color: var(--text-primary); }
+    .modal-content p.step { position: relative; padding-left: 38px; }
+    .modal-content p.step .step-num { position: absolute; left: 0; top: 1px; }
+    /* Who should not use it, and who to call: set apart, so that it cannot be missed */
+    .care { margin: 20px 0; padding: 14px 16px 4px; background: rgba(255,201,160,0.06); border: 1px solid rgba(255,201,160,0.4); border-radius: 8px; }
+    .care .emphasis { color: #ffc9a0; }
+    .care ul, .care p { color: var(--text-primary); }
+    .urgent { display: block; margin-top: 10px; padding-left: 12px; border-left: 3px solid #ffc9a0; color: var(--text-primary); }
     .modal-content ul {
       margin: 8px 0 14px 20px;
-      font-size: 13px;
+      font-size: 15px;
       color: var(--text-secondary);
       list-style: disc;
     }
@@ -353,18 +481,18 @@
       font-weight: bold;
     }
     .modal-content .note {
-      font-size: 13px;
-      color: var(--text-dim);
+      font-size: 15px;
+      color: var(--text-secondary);
       font-style: italic;
       border-left: 2px solid var(--accent);
       padding-left: 16px;
       margin: 24px 0;
-      line-height: 1.8;
+      line-height: 1.7;
     }
-    .modal-content .note strong { font-style: normal; color: var(--text-secondary); }
+    .modal-content .note strong { font-style: normal; color: var(--text-primary); }
     .modal-content .legal {
-      font-size: 11px;
-      color: var(--text-dim);
+      font-size: 14px;
+      color: var(--text-secondary);
       margin-top: 24px;
       padding-top: 16px;
       border-top: 1px solid var(--border);
@@ -375,17 +503,18 @@
       min-height: 48px;
       padding: 14px 32px;
       background: var(--bg-panel);
-      border: 1px solid var(--accent);
+      border: 1px solid var(--accent-text);
       border-radius: 6px;
-      color: var(--accent);
+      color: var(--accent-text);
       font-family: inherit;
-      font-size: 14px;
+      font-size: 15px;
       font-weight: bold;
       cursor: pointer;
-      transition: all 0.2s;
-      letter-spacing: 0.5px;
+      transition: background 0.2s;
     }
-    .modal-btn:hover { background: rgba(124, 77, 255, 0.15); }
+    .modal-btn:hover { background: rgba(124, 77, 255, 0.2); }
+    .modal-btn.btn-main, #vest-card-yes { background: rgba(124, 77, 255, 0.32); color: #fff; }
+    .modal-btn.btn-main:hover, #vest-card-yes:hover { background: rgba(124, 77, 255, 0.45); }
     .step-num {
       display: inline-block;
       width: 24px; height: 24px;
@@ -394,43 +523,39 @@
       border-radius: 50%;
       background: var(--accent);
       color: #fff;
-      font-size: 12px;
-      font-weight: bold;
-      margin-right: 8px;
-      vertical-align: middle;
-    }
-    .btn-guide {
-      border-color: var(--text-dim);
-      color: var(--text-dim);
       font-size: 13px;
       font-weight: bold;
-      padding: 4px 10px;
     }
-    .btn-guide:hover { border-color: var(--accent); color: var(--accent); }
+    .btn-guide { color: var(--text-secondary); }
+    .btn-guide span { color: var(--accent-text); }
 
     @media (max-width: 768px) {
-      .modal-content { padding: 24px 16px; margin: 16px auto; }
-      .modal-content h1 { font-size: 18px; }
-      .modal-content h2 { font-size: 14px; }
+      .modal-content { padding: 16px 16px 32px; margin: 8px auto; }
+      .modal-content h1 { font-size: 19px; }
+      .modal-content h2 { font-size: 16px; }
       .modal-btn { min-height: 48px; width: 100%; }
-      .btn-guide { min-height: 44px; min-width: 44px; font-size: 16px; padding: 10px 14px; }
     }
 
     /* ===== Signal drawer toggle: hidden on desktop ===== */
+    .signal-toggle-input { position: absolute; opacity: 0; pointer-events: none; }
     .signal-toggle-input,
     .signal-toggle-label { display: none; }
 
     /* ===== Mobile: priority layout (≤768px) ===== */
     @media (max-width: 768px) {
 
-      /* --- Scrollable content area, header stays fixed --- */
+      /* --- The page scrolls as one, so the header does not take half the screen. What has to stay in
+             reach stays at the top: the time, what happens now, Stop, and Ease off while the vest is on --- */
+      body { overflow-y: auto; overflow-anchor: none; -webkit-overflow-scrolling: touch; }
+      body.in-session, body.in-session .modal-overlay { overscroll-behavior-y: contain; } /* pulling down to reach Volume does not reload the page */
+      .app { height: auto; min-height: 100%; }
       .main-grid {
         display: flex;
+        flex: 1 0 auto;
         flex-direction: column;
         gap: 0;
         background: var(--bg-primary);
-        overflow-y: auto;
-        -webkit-overflow-scrolling: touch;
+        overflow: visible;
         /* Respect the Android/iOS bottom inset so the last scrollable items
            (Hide Signals label and fNIRS plot) never land behind system
            chrome. 56px baseline chosen to clear a full Android 3-button
@@ -438,51 +563,48 @@
            — some Chrome configurations don't populate it reliably on
            non-installed PWAs. env() stacks on top for phones that do. */
         padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
-        scroll-padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
       }
-
-      /* --- Header: wrap controls below title --- */
-      .header {
-        flex-wrap: wrap;
-        gap: 8px;
-        padding: 8px 12px;
-      }
-      .header-title {
-        width: 100%;
-        font-size: 15px;
-      }
-      .header-controls {
-        width: 100%;
-        justify-content: flex-start;
-        gap: 6px;
-      }
+      /* --- Header: three rows of even buttons --- */
+      .header { display: block; padding: 8px 12px; }
+      .header-title { font-size: 16px; margin-bottom: 6px; }
+      .header-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+      .btn-group { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .header .btn { padding: 8px 4px; white-space: normal; line-height: 1.25; }
+      .btn.btn-start { min-width: 0; }
 
       /* --- Touch-friendly buttons (44px minimum) --- */
-      .btn {
-        min-height: 44px;
-        min-width: 44px;
-        padding: 10px 16px;
-        font-size: 14px;
-        border-radius: 6px;
-      }
+      .btn { min-width: 44px; padding: 10px 16px; font-size: 13px; border-radius: 6px; }
 
       /* --- Heartbeat slider on mobile: larger, easier to grab --- */
-      .hug-slider { padding: 8px 12px; font-size: 13px; min-height: 44px; border-radius: 6px; }
-      .hug-slider { padding: 8px 10px; flex: 1; }
-      .hug-slider input[type=range] { width: 100%; min-width: 60px; height: 32px; }
+      .hug-slider { padding: 6px 10px 0; font-size: 13px; min-height: 44px; border-radius: 6px; flex-wrap: wrap; gap: 0 6px; }
+      .hug-slider .hug-label { flex: 1; }
+      .hug-slider input[type=range] { order: 1; width: 100%; height: 44px; margin: -6px 0; }
+
+      /* --- Tone test: the whole row fits the screen --- */
+      #freq-selector { grid-column: 1 / -1; }
+      #freq-selector select { flex: 1; min-width: 0; border-radius: 6px; }
+      #freq-selector .btn { padding: 8px 10px; }
+
+      /* --- Vest: the choice and Ease off in one row --- */
+      .vest-bar { padding: 6px 12px; }
+      .vest-panel { grid-template-columns: 124px minmax(0, 1fr); gap: 6px 12px; padding: 10px 12px; order: -3; border-bottom: 1px solid var(--border); --v-line: 4; --v-seen: 4; }
+      .vest-torus { width: 124px; height: 84px; grid-row: auto; }
+      .vest-now { display: contents; }
+      .vest-pace { align-self: center; font-size: 18px; } /* one row, with 9.9 and with 10.0 */
+      .vest-line, .vest-words, .vest-foot { grid-column: 1 / -1; }
+      .vest-line { margin-top: 0; }
 
       /* --- Info bar: readable on mobile --- */
-      .info-bar {
-        font-size: 12px;
-        padding: 8px 12px;
-        gap: 10px;
-      }
+      .info-bar { padding: 8px 12px; gap: 4px 14px; }
+      body.in-session .info-bar { min-height: 118px; align-content: flex-start; }
+      #data-flow { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); }
 
       /* --- Reorder: coherence panel first, signals second --- */
       .main-grid > .panel.right-col { order: -1; }
-      .main-grid > .arrival-summary { order: -2; font-size: 13px; }
+      .main-grid > .arrival-summary { order: -2; }
       .arrival-summary .as-actions { margin-left: 0; width: 100%; }
-      .arrival-summary select.override-select { flex: 1; font-size: 14px; min-height: 44px; }
+      .arrival-summary .btn-accept { min-height: 44px; }
+      .arrival-summary select.override-select { flex: 1; min-height: 44px; }
 
       /* --- Panels: mobile padding, no clip --- */
       .panel {
@@ -494,7 +616,7 @@
       .coherence-section { min-height: 50vh; }
       #coherence-container { min-height: 45vh; }
 
-      /* --- Metrics: 2×2 grid --- */
+      /* --- Metrics: three, then two --- */
       .metrics-row {
         display: grid;
         grid-template-columns: repeat(6, 1fr);
@@ -504,11 +626,10 @@
       .metric-card { grid-column: span 2; min-width: 0; }
       .metric-card:nth-child(n+4) { grid-column: span 3; }
       .metric-card { padding: 12px 8px; }
-      .metric-label { font-size: 10px; }
-      .metric-value { font-size: 24px; margin-top: 4px; }
-      .metric-unit { font-size: 10px; }
+      .metric-value { font-size: 24px; margin-top: 2px; }
 
       /* --- Signal drawer toggle --- */
+      .signal-toggle-input { display: block; }
       .signal-toggle-label {
         display: flex;
         align-items: center;
@@ -518,14 +639,13 @@
         background: var(--bg-secondary);
         border: 1px solid var(--border);
         border-radius: 6px;
-        color: var(--text-secondary);
+        color: var(--text-primary);
         font-family: inherit;
-        font-size: 13px;
+        font-size: 14px;
         cursor: pointer;
-        text-transform: uppercase;
-        letter-spacing: 1.5px;
         margin: 4px 0;
       }
+      .signal-toggle-input:focus-visible + .signal-toggle-label { outline: 2px solid #fff; outline-offset: 2px; }
       .signal-toggle-label::after { content: '\25B8  Show Signals'; }
       .signal-toggle-input:checked + .signal-toggle-label::after { content: '\25BE  Hide Signals'; }
 
@@ -539,35 +659,136 @@
         transition: max-height 0.3s ease-out;
       }
       .signal-toggle-input:checked ~ .signal-panel {
-        max-height: 100vh;
+        max-height: none;
         overflow: visible;
       }
 
-      /* Signal plots need explicit height when expanded */
-      .signal-plot-wrapper { min-height: 120px; }
+      /* Signal plots need a height of their own here: the page grows with them */
+      .signal-plot-wrapper { flex: none; height: 150px; }
 
       /* --- Log: scrollable at bottom --- */
       .log-section { max-height: 160px; }
-      .log-entry { font-size: 12px; padding: 3px 0; }
-
-      /* --- Panel titles: slightly larger --- */
-      .panel-title { font-size: 12px; }
+      .log-entry { font-size: 13px; padding: 3px 0; }
     }
 
+    /* Any touch screen, however wide: targets a finger can hit */
+    @media (max-width: 768px), (pointer: coarse) {
+      .vest-modes label { min-height: 44px; min-width: 48px; font-size: 13px; }
+      .vest-ease, .arrival-summary .btn-accept, .arrival-summary select.override-select { min-height: 44px; }
+      .hug-slider input[type=range] { height: 44px; margin: -6px 0; }
+      .btn, #freq-selector select { min-height: 44px; }
+      #freq-selector select { font-size: 16px; width: 156px; } /* under 16 px an iPhone zooms in by itself */
+      .vest-more summary, .vest-more .vest-do { min-height: 44px; display: inline-flex; align-items: center; margin-right: 18px; }
+    }
+    @media (max-width: 768px) {
+      .vest-modes legend { margin-right: 8px; }
+      .vest-modes label { padding: 0 6px; }
+      .vest-ease { padding: 10px; font-size: 13px; margin-left: auto; }
+    }
+    @media (max-width: 400px) {
+      .header .btn { font-size: 12px; }
+      .vest-panel { --v-seen: 5; }
+      .vest-pace { font-size: 15.5px; }
+    }
+
+    /* A phone held upright: time, tone and Stop in one row, the line under it. It keeps the room of its longest text
+       (four rows), from the first second on, in the phone's own wider letters too */
+    @media (max-width: 768px) and (min-height: 501px) {
+      .session-bars { display: block; }
+      body:is(.in-session, .trying) .session-bars, .session-bars:has(.vest-ease:not(.hidden)) { position: sticky; top: 0; z-index: 5; }
+      body:is(.in-session, .trying) .session-bars:has(.vest-bar:not(.hidden) .vest-ease.hidden) { top: -57px; } /* vest off: its row (57 px) may scroll away */
+      .now-bar {
+        min-height: 0; padding: 6px 12px 8px; row-gap: 2px; align-content: start; border-top: 1px solid var(--border);
+        grid-template-columns: auto minmax(min-content, 1fr) auto; grid-template-areas: 'time main stop' 'under under under';
+      }
+      body.in-session .now-bar { min-height: 141px; }
+      .now-time { text-align: left; min-width: 0; margin-right: 12px; }
+      #session-time { font-size: 24px; }
+      .now-next { font-size: 15px; line-height: 21px; grid-column: 1 / -1; padding: 4px 0; }
+      .now-tone { font-size: 15px; line-height: 16px; }
+      .now-under, .now-bar[data-now="hold"] .now-under { grid-area: under; align-self: start; line-height: 19px; }
+      .now-bar[data-now="hold"] .session-line { font-size: 15px; line-height: 19px; }
+      .bb-head { grid-area: main; max-width: none; margin-left: 0; }
+      .bb-msg { grid-area: under; align-self: start; font-size: 15px; line-height: 19px; }
+      .now-bar[data-now="start"]:has(.session-line:not(.hidden)) .bb-msg, .now-bar[data-now="start"]:not(:has(.session-line:not(.hidden))) .now-under { display: none; }
+      .now-bar [id^="btn-stop-"] { margin-left: 12px; padding: 8px 12px; font-size: 14px; white-space: normal; }
+      body.in-session .now-bar #btn-stop-now, body.trying .now-bar #btn-stop-tone { display: block; }
+    }
+    @media (max-width: 400px) and (min-height: 501px) {
+      .now-tone { font-size: 14px; }
+      .baseline-banner .bb-countdown { font-size: 14px; }
+      .now-bar [id^="btn-stop-"] { padding: 8px; font-size: 13px; }
+    }
+
+    /* A phone zoomed in: the time makes room for the words beside it */
+    @media (max-width: 299px) and (min-height: 501px) {
+      #session-time { font-size: 15px; }
+      .now-time { margin-right: 8px; }
+      .now-time .label { display: none; }
+    }
+
+    /* A low window (a phone on its side, a laptop zoomed in): the whole page scrolls. Ease off and Stop stay in reach */
+    @media (max-height: 500px) {
+      body { overflow-y: auto; }
+      .app { height: auto; padding-bottom: 60px; overflow-anchor: none; }
+      .main-grid { flex: none; overflow: visible; }
+      .session-bars { display: flex; position: sticky; top: 0; z-index: 5; }
+      .vest-bar { position: sticky; top: 0; z-index: 5; flex-shrink: 1; min-width: 0; } /* zoomed in, Ease off goes to the next row and not off the screen */
+      .now-bar { flex: 1 1 320px; padding: 4px 16px; }
+      .now-time { margin-right: 16px; }
+      .now-bar .now-next, .now-bar .now-tone, .now-bar .bb-msg { font-size: 15px; line-height: 20px; min-height: 0; }
+      .now-bar .now-under, .now-bar .session-line { font-size: 13px !important; line-height: 17px !important; min-height: 34px; }
+      .now-bar[data-now="start"] .bb-head { grid-area: under; max-width: none; margin-left: 0; }
+      .now-bar[data-now="start"] .now-under { grid-area: main; align-self: center; }
+      .now-bar[data-now="start"]:has(.session-line:not(.hidden)) .bb-msg, .now-bar[data-now="start"]:not(:has(.session-line:not(.hidden))) .now-under { display: none; }
+      .now-bar #btn-stop-now { display: none !important; } /* the floating Stop is there */
+      body.trying .now-bar #btn-stop-tone { display: block; min-height: 44px; }
+      #session-time { font-size: 22px; }
+      body.in-session #btn-stop-over { display: block; left: auto; right: 12px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); transform: none; min-height: 44px; padding: 8px 16px; }
+      .vest-bar .vest-ease { margin-left: 0; } /* out from under Stop, and the words too */
+      .vest-panel { padding-right: 150px; }
+    }
+    @media (max-height: 500px) and (min-width: 561px) {
+      .vest-panel { grid-template-columns: 124px minmax(0, 1fr); gap: 4px 20px; --v-line: 3; --v-seen: 3; }
+      .vest-torus { width: 124px; height: 84px; grid-row: span 3; }
+      .vest-now { display: block; }
+      .vest-words, .vest-foot { grid-column: 2; }
+    }
+    @media (max-height: 500px) and (min-width: 561px) and (max-width: 768px) {
+      .vest-panel { --v-line: 4; --v-words: 5; --v-seen: 5; }
+      /* All six buttons in one row, all six counts in another: Ease off is still on the screen at the very top of the page */
+      .btn-group { grid-column: auto; }
+      .btn-group .btn { padding: 8px 2px; font-size: 12px; }
+      #data-flow { grid-template-columns: repeat(6, 1fr); }
+      body.in-session .info-bar { min-height: 80px; }
+      .vest-bar { align-content: flex-start; } /* whatever the bar beside it says, Ease off stays where it is */
+      body.in-session .session-bars:has(.vest-ease:not(.hidden)) .now-bar { min-height: 100px; }
+    }
+    /* No room beside Stop (half a phone screen): the vest row passes over it, not under */
+    @media (max-height: 500px) and (max-width: 560px) {
+      body.in-session:not(:has(.modal-overlay:not(.hidden))) #btn-stop-over { z-index: 4; }
+      .vest-panel { padding-right: 12px; }
+      .vest-words { padding-right: 138px; }
+    }
+
+    @media (max-height: 500px) and (min-width: 769px) { .main-grid > .panel { height: 460px; } }
+    @media (max-height: 500px) and (min-width: 769px) and (max-width: 1000px) { body.in-session .info-bar { min-height: 45px; align-content: flex-start; } } /* room for the arrival word, which comes later */
+
     /* ===== Links Modal ===== */
-    #links-modal .modal-content { max-width: 560px; padding: 32px 24px; }
+    #links-modal .modal-content { max-width: 560px; }
+    #links-modal .modal-content > p { text-align: center; font-style: italic; color: var(--text-dim); margin-bottom: 0; }
     #links-modal .links-section-label {
-      font-size: 10px; color: var(--text-dim); letter-spacing: 3px;
+      font-size: 13px; color: var(--text-secondary); letter-spacing: 2px;
       text-transform: uppercase; text-align: center;
       margin: 24px 0 10px; position: relative;
     }
     #links-modal .links-section-label::before,
     #links-modal .links-section-label::after {
       content: ''; position: absolute; top: 50%;
-      width: 50px; height: 1px; background: var(--border);
+      width: 40px; height: 1px; background: var(--border);
     }
-    #links-modal .links-section-label::before { right: calc(50% + 70px); }
-    #links-modal .links-section-label::after { left: calc(50% + 70px); }
+    #links-modal .links-section-label::before { right: calc(100% - 50px); }
+    #links-modal .links-section-label::after { left: calc(100% - 50px); }
     #links-modal .link-card {
       display: flex; align-items: center; gap: 12px;
       background: var(--bg-panel); border: 1px solid var(--border);
@@ -581,7 +802,7 @@
     }
     #links-modal .link-card::after {
       content: '↗'; position: absolute; right: 14px;
-      color: var(--text-dim); font-size: 13px; transition: all 0.2s;
+      color: var(--text-dim); font-size: 14px; transition: all 0.2s;
     }
     #links-modal .link-card:hover::after { color: var(--accent); right: 10px; }
     #links-modal .link-card-disabled { cursor: default; opacity: 0.6; }
@@ -592,14 +813,14 @@
       display: flex; align-items: center; justify-content: center;
       font-size: 16px; flex-shrink: 0;
     }
-    #links-modal .link-text { flex: 1; }
+    #links-modal .link-text { flex: 1; padding-right: 22px; }
     #links-modal .link-text h3 {
-      font-size: 12px; font-weight: bold; letter-spacing: 0.5px;
+      font-size: 15px; font-weight: bold; line-height: 1.35;
       margin-bottom: 2px; color: var(--text-primary);
     }
     #links-modal .link-text p {
-      font-size: 10px; color: var(--text-secondary);
-      line-height: 1.4; margin: 0;
+      font-size: 13px; color: var(--text-secondary);
+      line-height: 1.45; margin: 0;
     }
     #links-modal .ic-gold { background: linear-gradient(135deg,#d4a57422,#d4a57408); border: 1px solid #d4a57444; }
     #links-modal .ic-pur { background: linear-gradient(135deg,#7c4dff22,#7c4dff08); border: 1px solid #7c4dff44; }
@@ -622,8 +843,17 @@
       box-shadow: 0 2px 12px rgba(66,165,245,0.15);
     }
     #links-modal .sim-card .sim-icon { font-size: 20px; margin-bottom: 4px; }
-    #links-modal .sim-card h3 { font-size: 11px; font-weight: bold; line-height: 1.3; }
-    #links-modal .sim-card p { font-size: 9px; color: var(--text-dim); margin-top: 2px; }
+    #links-modal .sim-card h3 { font-size: 14px; font-weight: bold; line-height: 1.35; }
+    #links-modal .sim-card p { font-size: 13px; line-height: 1.4; color: var(--text-secondary); margin: 2px 0 0; }
+    @media (min-width: 900px) { /* room for two beside each other */
+      #links-modal .modal-content { max-width: 960px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+      #links-modal .modal-content > :not(.link-card) { grid-column: 1 / -1; }
+      #links-modal .link-card { margin: 0; }
+      #links-modal .sim-grid { grid-template-columns: repeat(3, 1fr); gap: 8px 12px; }
+      #links-modal .links-section-label { margin: 18px 0 4px; }
+      #links-modal .links-section-label::before { right: calc(50% + 150px); width: 120px; }
+      #links-modal .links-section-label::after { left: calc(50% + 150px); width: 120px; }
+    }
     /* The device asks for less motion: nothing pulses, slides or fades. */
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
@@ -634,15 +864,18 @@
 
     /* ===== Interval Analysis Lab ===== */
     #interval-lab-modal .modal-content { line-height: 1.6; }
-    .il-tabs .il-tab { font-size: 12px; }
+    .il-tabs { display: flex; gap: 8px; justify-content: center; margin: 16px 0; }
+    .il-tabs .il-tab { font-size: 14px; min-height: 44px; color: var(--text-secondary); }
+    .il-tabs .il-tab[aria-pressed="true"] { border-color: var(--accent-text); color: #fff; background: rgba(124,77,255,0.28); }
+    .il-motto { text-align: center; font-style: italic; }
     .il-divider { height: 1px; background: var(--border); margin: 28px 0 4px; }
     .il-section-title {
-      font-size: 11px; text-transform: uppercase; letter-spacing: 1.5px;
-      color: var(--text-dim); margin: 18px 0 8px;
+      font-size: 13px; text-transform: uppercase; letter-spacing: 1px;
+      color: var(--text-secondary); margin: 20px 0 8px;
     }
     .il-empty {
-      font-size: 12px; color: var(--text-dim); font-style: italic;
-      padding: 12px; border: 1px dashed var(--border); border-radius: 6px;
+      font-size: 14px; color: var(--text-secondary);
+      padding: 14px 12px; border: 1px dashed var(--border); border-radius: 6px;
       text-align: center; margin: 8px 0;
     }
     .il-cards { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -651,7 +884,7 @@
       border-radius: 6px; padding: 10px 12px;
     }
     .il-card-label {
-      font-size: 9px; text-transform: uppercase; letter-spacing: 1px;
+      font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px;
       color: var(--text-dim); margin-bottom: 4px;
     }
     .il-bignum { font-size: 22px; font-weight: bold; color: var(--text-primary); }
@@ -675,43 +908,55 @@
       border-radius: 4px; overflow: hidden;
     }
     .il-gauge-fill { height: 100%; border-radius: 4px; }
-    .il-bd-row { display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: 11px; }
-    .il-bd-label { flex: 0 0 150px; color: var(--text-secondary); }
+    .il-note { font-size: 13px; line-height: 1.5; color: var(--text-dim); margin-top: 4px; }
+    .il-bd-row { display: flex; align-items: center; gap: 4px 10px; margin: 6px 0; font-size: 13px; }
+    .il-bd-label { flex: 0 0 176px; color: var(--text-secondary); }
     .il-bd-bar { flex: 1; height: 8px; background: rgba(255,255,255,0.06); border-radius: 4px; overflow: hidden; }
     .il-bd-bar span { display: block; height: 100%; border-radius: 4px; }
-    .il-bd-val { flex: 0 0 64px; text-align: right; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+    .il-bd-val { flex: 0 0 92px; white-space: nowrap; text-align: right; color: var(--text-dim); font-variant-numeric: tabular-nums; }
     .il-canvas { width: 100%; display: block; margin: 6px 0; background: #1a1a2e; border-radius: 6px; }
     .il-legend {
-      display: flex; flex-wrap: wrap; gap: 12px; font-size: 10px;
+      display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px;
       color: var(--text-secondary); margin: 4px 0 8px;
     }
     .il-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 3px; vertical-align: middle; }
     .il-table-scroll { max-height: 260px; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; }
-    .il-tbl { width: 100%; border-collapse: collapse; font-size: 11px; }
-    .il-tbl th, .il-tbl td { padding: 3px 8px; text-align: left; border-bottom: 1px solid var(--border); }
+    .il-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .il-tbl th, .il-tbl td { padding: 4px 8px; text-align: left; border-bottom: 1px solid var(--border); }
     .il-tbl th { position: sticky; top: 0; background: var(--bg-secondary); color: var(--text-dim); font-weight: normal; }
-    .il-tbl td { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+    .il-tbl td { color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
     .il-cmp-inputs { display: flex; gap: 12px; flex-wrap: wrap; }
     .il-file {
-      display: inline-flex; flex-direction: column; gap: 4px; font-size: 11px;
-      color: var(--text-secondary);
+      display: inline-flex; flex-direction: column; gap: 4px; font-size: 14px;
+      color: var(--text-secondary); max-width: 100%;
     }
-    .il-file input[type=file] { font-size: 10px; color: var(--text-dim); }
+    .il-file input[type=file] { font-family: inherit; font-size: 13px; color: var(--text-secondary); max-width: 100%; min-height: 44px; }
+    .il-file input::file-selector-button {
+      min-height: 44px; margin-right: 10px; padding: 8px 14px; font: inherit; color: var(--accent-text); cursor: pointer;
+      background: var(--bg-panel); border: 1px solid var(--accent-text); border-radius: 6px;
+    }
     .il-cmp-row {
       display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
-      font-size: 11px; padding: 6px 4px; border-bottom: 1px solid var(--border);
+      font-size: 13px; padding: 6px 4px; border-bottom: 1px solid var(--border);
     }
     .il-cmp-row b { color: var(--text-primary); }
     .il-cmp-name { color: var(--text-dim); flex: 1 1 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .il-cmp-delta { background: rgba(124,77,255,0.08); border-radius: 4px; }
+    @media (max-width: 560px) {
+      .il-bd-row { flex-wrap: wrap; }
+      .il-bd-label { flex: 1 1 auto; }
+      .il-bd-bar { order: 1; flex: 1 0 100%; }
+      .il-tbl th, .il-tbl td { padding: 4px 5px; }
+      .il-table-scroll { overflow-x: auto; }
+    }
   </style>
 </head>
 <body>
 
 <!-- Disclaimer Modal — appears on every launch, gates app initialization -->
-<div id="disclaimer-modal" class="modal-overlay">
+<div id="disclaimer-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="disclaimer-title">
   <div class="modal-content">
-    <h1>Welcome to the Aetheria Coherence Lab</h1>
+    <h1 id="disclaimer-title">Welcome to the Aetheria Coherence Lab</h1>
 
     <p>Before you begin, please take a moment to read how we think about this tool and what it is and is not.</p>
 
@@ -719,8 +964,9 @@
     <p>The Aetheria Coherence Lab is an early-stage exploration of biofield coherence measurement based on the Unified Lewis Framework. It reads physiological signals from consumer sensors (heart rate, heart rate variability, EEG, blood flow) and offers audio and haptic stimuli guided by those signals. The mathematical and physiological interpretations it produces are hypotheses under active investigation, not established medical facts.</p>
 
     <h2>What this tool is not.</h2>
-    <p>This tool is not intended to diagnose, treat, cure, or prevent any disease or medical condition. It is not a substitute for medical, psychological, or psychiatric care. Nothing you experience here replaces the judgment of qualified healthcare professionals. If you are experiencing a medical or psychological emergency, please contact emergency services or your healthcare provider.</p>
+    <p>This tool is not intended to diagnose, treat, cure, or prevent any disease or medical condition. It is not a substitute for medical, psychological, or psychiatric care. Nothing you experience here replaces the judgment of qualified healthcare professionals. <span class="urgent">If you are experiencing a medical or psychological emergency, please contact emergency services or your healthcare provider.</span></p>
 
+    <div class="care">
     <p class="emphasis">Please do not use this tool if you:</p>
     <ul>
       <li>Are pregnant (haptic and low-frequency audio effects on pregnancy have not been studied)</li>
@@ -733,6 +979,7 @@
       <li>Are under 18 and using the tool without adult supervision</li>
     </ul>
     <p>If any of these apply to you and you wish to use the tool anyway, please consult your healthcare provider first.</p>
+    </div>
 
     <h2>How we handle your data.</h2>
     <p>Session data is processed entirely on your own device. No physiological signals are transmitted to external servers. Nothing about your sessions leaves your device unless you explicitly choose to export or share it. The app runs fully in your browser — there is no account, no login, no tracking.</p>
@@ -746,55 +993,64 @@
 
     <p class="legal">To the maximum extent permitted by law, the developers, contributors, and associated entities disclaim all liability for direct, indirect, incidental, or consequential damages arising from use of this tool.</p>
 
-    <button id="disclaimer-accept" class="modal-btn">I understand, let me begin</button>
+    <button id="disclaimer-accept" class="modal-btn btn-main">I understand, let me begin</button>
   </div>
 </div>
 
 <!-- Tutorial Modal — accessible via header "?" button -->
-<div id="tutorial-modal" class="modal-overlay hidden">
+<div id="tutorial-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="Getting Started">
   <div class="modal-content">
-    <h1>Getting Started</h1>
+    <div class="modal-top"><h1>Getting Started</h1><button id="tutorial-x" class="btn modal-x">Close</button></div>
 
     <h2>What You Need</h2>
     <ul>
       <li><span style="color:var(--heart-color)">Polar H10</span> chest strap — provides heart rate and R-R interval data</li>
       <li><span style="color:var(--head-color)">Muse S Athena</span> headband — provides EEG, PPG, and fNIRS data</li>
-      <li><span style="color:var(--gut-color)">Woojer Strap 3</span> (optional but recommended) — a sternum-worn haptic transducer that delivers low-frequency tactile resonance synchronized with audio. Connects via a powered 3.5mm splitter alongside headphones so both play from the same jack without latency. The Woojer completes the closed loop — your ears hear the coherence tones, your body feels them.</li>
-      <li><span style="color:var(--accent)">Chrome browser</span> with Web Bluetooth support (Android, Windows, macOS, or ChromeOS)</li>
+      <li><span style="color:var(--gut-color)">Woojer Vest 4</span> (optional) — a vest you feel the tones with, and a slow swell or beat. Not with a pacemaker, a defibrillator or any other implanted or attached medical device: the vest holds strong magnets</li>
+      <li><span style="color:var(--accent-text)">Chrome browser</span> with Web Bluetooth support (Android, Windows, macOS, or ChromeOS)</li>
     </ul>
     <p>You can use either sensor individually — both are not required. However, the coherence measurement is most complete with both connected.</p>
 
     <h2>Connecting Your Sensors</h2>
-    <p><span class="step-num">1</span> <strong>Polar H10:</strong> Moisten the electrode pads on the chest strap and put it on. Tap <span style="color:var(--success)">Connect H10</span> in the header, then select your H10 from the Bluetooth dialog.</p>
-    <p><span class="step-num">2</span> <strong>Muse S:</strong> Place the headband on your forehead, ensuring the sensors sit flat against your skin. Tap <span style="color:var(--success)">Connect Muse</span> and select your Muse from the Bluetooth dialog.</p>
-    <p><span class="step-num">3</span> Watch the status bar — it shows connection state and live data flow counts for each stream (ECG, RR, EEG, PPG, fNIRS, IMU). Green numbers mean data is flowing.</p>
+    <p class="step"><span class="step-num">1</span> <strong>Polar H10:</strong> Moisten the electrode pads on the chest strap and put it on. Tap <span style="color:var(--success)">Connect H10</span> in the header, then select your H10 from the Bluetooth dialog.</p>
+    <p class="step"><span class="step-num">2</span> <strong>Muse S:</strong> Place the headband on your forehead, ensuring the sensors sit flat against your skin. Tap <span style="color:var(--success)">Connect Muse</span> and select your Muse from the Bluetooth dialog.</p>
+    <p class="step"><span class="step-num">3</span> Watch the status bar — it shows connection state and live data flow counts for each stream (ECG, RR, EEG, PPG, fNIRS, IMU). Green numbers mean data is flowing.</p>
 
     <h2>Starting a Session</h2>
-    <p>Once at least one sensor is connected, the <span style="color:var(--accent)">Start Session</span> button becomes active. Tapping it begins:</p>
+    <p>Once at least one sensor is connected, the <span style="color:var(--warning)">Start Session</span> button becomes active. Tapping it begins:</p>
     <ul>
       <li>Session recording (all sensor data is captured locally on your device)</li>
       <li>The policy engine (automatically selects entrainment frequencies)</li>
-      <li>Audio and haptic delivery guided by your live coherence state</li>
+      <li>Tones, guided by your live coherence state</li>
+      <li>The vest, if it is on: Tone follows the tone, Flow your heart's wave (see The Vest below), Hug your heart rate</li>
       <li>A screen wake lock (prevents your device from sleeping during the session)</li>
     </ul>
 
-    <h2>Audio &amp; Haptic Delivery</h2>
-    <p>The Aetheria Coherence Lab delivers each prescribed frequency as a binaural pair — one carrier to the left ear, a slightly different carrier to the right ear. You hear two steady tones, one in each ear. The distance between them is the prescribed frequency (tones above 963 Hz are first lowered by octaves). It is too fast to hear as a pulse. When you also run a Woojer through a powered 3.5mm splitter, the Woojer receives the summed stereo signal and delivers the same frequencies as tactile resonance against your sternum.</p>
-    <p>This means each session engages three channels of the same prescription simultaneously: the ears (binaural carriers), the body (haptic resonance), and the nervous system (coherence policy responding to your live biosignals). No channel leads or lags — the powered splitter ensures they're all in sync.</p>
-    <p><strong>Recommended setup:</strong></p>
+    <h2>The Tones</h2>
+    <p>You hear each tone as two steady carriers, one in each ear. The distance between them is the tone (tones above 963 Hz are first lowered by octaves). It is too fast to hear as a pulse. Headphones alone are enough: the Lab works fully without a vest.</p>
+
+    <h2>The Vest</h2>
+    <p class="step"><span class="step-num">1</span> Turn the vest on. Plug a cable from your phone or computer into the vest's 3.5 mm input. No headphone socket on your phone? Use a USB-C adapter. Use the cable, not Bluetooth: Bluetooth sound comes late.</p>
+    <p class="step"><span class="step-num">2</span> Plug your headphones into the vest. You do not need a splitter.</p>
+    <p class="step"><span class="step-num">3</span> Wear the heart strap on your skin, under the vest.</p>
+    <p class="step"><span class="step-num">4</span> Set Volume for your ears first. Then use only Sensation on the vest for the feeling. Start low.</p>
+    <p>Charge the vest only with its own charger, in the port at the back. It is made for 1 to 250 Hz. A Woojer Strap 3 still works, with a splitter.</p>
+    <p><strong>Vest: Off, Tone, Flow or Hug.</strong> You can change it at any time.</p>
     <ul>
-      <li><span class="step-num">1</span> Plug the powered splitter into your phone or computer's 3.5mm jack</li>
-      <li><span class="step-num">2</span> Plug your headphones into one output of the splitter</li>
-      <li><span class="step-num">3</span> Plug the Woojer into the other output</li>
-      <li><span class="step-num">4</span> Set both output volumes to comfortable levels before starting a session</li>
+      <li><strong>Off</strong>: the vest plays what your headphones play.</li>
+      <li><strong>Tone</strong>: a steady hum on the chest. When a tone plays, it is that tone some octaves lower.</li>
+      <li><strong>Flow</strong>: a swell to breathe with. In as it rises, out as it sinks, softly, not deeply. Your heart beats a little faster and a little slower in turn, mostly with your breath. That slow up and down is your heart's wave. It starts near the pace of that wave and slows to 6 breaths a minute. If you go slower by yourself and that wave shows it clearly, the vest follows you, down to 3, and comes back up when you do. Without the heart strap it stays at a gentle 10.</li>
+      <li><strong>Hug</strong>: a slow beat, set slower than your heart, at most 65 a minute. It is the vest's beat, not your heartbeat. Now and then it goes quiet to listen to your heart.</li>
     </ul>
-    <p>Using just headphones without the Woojer is fine — the coherence system still functions fully. The Woojer adds an embodied layer that many users find deepens the experience, especially during the closing.</p>
+    <p>In the quiet start the vest is always silent. <strong>Ease off</strong> makes Flow easier and the others softer. Light-headed or short of air? Breathe your own way and press Ease off.</p>
+    <p>Aetheria pictures the heart's field as a torus, a ring that rises, spills over and returns. The vest gives an impression of it with swell and pitch. It cannot move up and down your body.</p>
+    <p class="vest-check-link">The vest shakes the chest, and the strap listens there. <a href="vest-check.html" target="_blank" rel="noopener" style="color:var(--success)">Vest check</a> looks for that in 8 minutes. There you can also feel two versions of Flow and choose yours.</p>
 
     <h2>The Closing Heartbeat</h2>
     <p>Every Aetheria session ends with a ritual closing signature called the "biofield hug."</p>
-    <p>When the adaptive policy determines the session has reached its natural completion — either through sustained coherence at a peak frequency, or through three consecutive pivot events that suggest diminishing returns — the system enters a closing state. It holds your peak-coherence prescription for at least 45 seconds, then transitions to a held HEART-regime carrier (typically 1206 Hz · Gateway Integration).</p>
-    <p>The final three seconds of every session deliver three heartbeats through the Woojer: a low-frequency LUB-dub pattern that slows and softens across the three cycles. This is the system's way of closing the loop in the body's own language — ending not with silence but with the pulse of life itself, gently fading.</p>
-    <p>If you're wearing the Woojer, you'll feel this directly on your sternum. If you're only wearing headphones, you'll hear it as a soft rhythmic bass. Let it play to the end if it feels good, and stop whenever you want.</p>
+    <p>When the adaptive policy determines the session has reached its natural completion — either through sustained coherence at a peak frequency, or through three consecutive pivot events that suggest diminishing returns — the system enters a closing state. It holds your peak-coherence prescription for at least 45 seconds, then transitions to a held HEART-regime carrier (typically 1206 Hz · Gateway Integration). When Flow or Hug led, the session closes at its usual length instead. The vest is silent in the closing, which then lasts at least a minute and a half.</p>
+    <p>A session that comes to its own end closes with three heartbeats, in four to six seconds: a low-frequency LUB-dub pattern that slows and softens across the three cycles. This is the system's way of closing the loop in the body's own language — ending not with silence but with the pulse of life itself, gently fading.</p>
+    <p>If you're wearing the vest, you'll feel this on your chest. The Heartbeat slider sets how strong it is. If you're only wearing headphones, you'll hear it as a soft rhythmic bass. Let it play to the end if it feels good, and stop whenever you want.</p>
 
     <h2>After Your Session</h2>
     <p>When you stop a session (or it closes gracefully after the heartbeat hug), a completion screen appears with three options:</p>
@@ -822,11 +1078,11 @@
     <h2>Tips for Best Results</h2>
     <ul>
       <li>Sit comfortably in a quiet environment</li>
-      <li>Breathe naturally — don't force patterns</li>
+      <li>Breathe naturally — don't force patterns. With Flow, go along only as far as it is easy</li>
       <li>Minimize head and jaw movement for clean EEG signals</li>
       <li>The EEG quality metric shows electrode contact — adjust the headband if quality is low</li>
       <li>A session ends by itself after 10 to 30 minutes. The first range it works on sets the usual length: 15 minutes for HEAD, 20 for HEART, up to 30 for GUT. When your start needs no tone, it is 15 to 30. You can stop at any time</li>
-      <li>Feel as much as you listen — if you're using the Woojer, the body's tactile response is as valid a signal as anything on the dashboard</li>
+      <li>Feel as much as you listen — if you wear the vest, what you feel counts as much as anything on the dashboard</li>
       <li>All data stays on your device — nothing is transmitted externally</li>
     </ul>
 
@@ -835,14 +1091,15 @@
 </div>
 
 <!-- Session Complete Modal -->
-<div id="session-complete-modal" class="modal-overlay hidden">
+<div id="session-complete-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="session-complete-title">
   <div class="modal-content">
-    <h1>Session Complete</h1>
+    <h1 id="session-complete-title" tabindex="-1">Session Complete</h1>
     <p id="session-complete-message" class="emphasis"></p>
+    <p id="session-complete-vest" class="hidden"></p>
     <p>Your session data has been recorded. Choose what to do next.</p>
 
     <div class="session-complete-actions">
-      <button id="btn-download-full" class="modal-btn session-action-btn">
+      <button id="btn-download-full" class="modal-btn session-action-btn btn-main">
         Download Full Session
       </button>
       <button id="btn-export-tagger" class="modal-btn session-action-btn btn-tagger">
@@ -855,7 +1112,7 @@
 
     <div id="clear-confirm" class="tagger-confirm clear-confirm hidden" role="alertdialog" aria-label="This session is not downloaded yet">
       <p>You have not downloaded this session yet. Starting a new one deletes it from this browser.</p>
-      <button id="btn-clear-no" class="modal-btn session-action-btn">Keep it</button>
+      <button id="btn-clear-no" class="modal-btn session-action-btn btn-main">Keep it</button>
       <button id="btn-clear-yes" class="modal-btn session-action-btn btn-dismiss">Delete it and go on</button>
     </div>
 
@@ -870,17 +1127,17 @@
 </div>
 
 <!-- Links & Resources Modal -->
-<div id="links-modal" class="modal-overlay hidden">
+<div id="links-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="Links &amp; Resources">
   <div class="modal-content">
-    <h1>Links &amp; Resources</h1>
-    <p style="text-align:center;font-style:italic;color:var(--text-dim);margin-top:-20px;margin-bottom:8px;">The Aetheria ecosystem</p>
+    <div class="modal-top"><h1>Links &amp; Resources</h1><button id="links-x" class="btn modal-x">Close</button></div>
+    <p>The Aetheria ecosystem</p>
 
     <div class="links-section-label">Apps &amp; Tools</div>
     <a class="link-card" href="https://aetheria432.com" target="_blank" rel="noopener noreferrer">
       <div class="link-icon ic-gold">&#127925;</div>
       <div class="link-text">
         <h3>Aetheria 432Hz Player</h3>
-        <p>27-frequency harmonic healing system</p>
+        <p>27-frequency harmonic system</p>
       </div>
     </a>
 
@@ -1112,7 +1369,19 @@
   </div>
 </div>
 
-<button id="btn-stop-over" class="btn">Stop Session</button>
+<!-- Before the vest is switched on for the first time -->
+<div id="vest-card-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="vest-card-title">
+  <div class="modal-content">
+    <h1 id="vest-card-title" tabindex="-1">Before you wear the vest</h1>
+    <div id="vest-card-words"></div>
+    <div class="session-complete-actions">
+      <button id="vest-card-yes" class="modal-btn session-action-btn">I have read this</button>
+      <button id="vest-card-no" class="modal-btn session-action-btn btn-dismiss">Leave the vest off</button>
+    </div>
+  </div>
+</div>
+
+<button id="btn-stop-over" class="btn btn-stop">Stop Session</button>
 
 <div class="app">
 
@@ -1120,39 +1389,31 @@
   <div class="header">
     <div class="header-title">Aetheria Coherence Lab</div>
     <div class="header-controls">
-      <button id="btn-links" class="btn btn-guide" title="Links & Resources">&#9741;</button>
-      <button id="btn-intervals" class="btn btn-guide" title="Interval Analysis Lab">&#8767;</button>
-      <button id="btn-guide" class="btn btn-guide" title="Getting Started Guide">?</button>
-      <button id="btn-connect-h10" class="btn btn-connect">Connect H10</button>
-      <button id="btn-connect-muse" class="btn btn-connect">Connect Muse</button>
-      <button id="btn-start" class="btn btn-start" disabled>Start Session</button>
+      <div class="btn-group">
+        <button id="btn-links" class="btn btn-guide" title="Links & Resources"><span aria-hidden="true">&#9741;</span> Links</button>
+        <button id="btn-intervals" class="btn btn-guide" title="Interval Analysis Lab"><span aria-hidden="true">&#8767;</span> Intervals</button>
+        <button id="btn-guide" class="btn btn-guide" title="Getting Started Guide"><span aria-hidden="true">?</span> Guide</button>
+      </div>
+      <div class="btn-group">
+        <button id="btn-connect-h10" class="btn btn-connect">Connect H10</button>
+        <button id="btn-connect-muse" class="btn btn-connect">Connect Muse</button>
+        <button id="btn-start" class="btn btn-start" disabled>Start Session</button>
+      </div>
       <span class="hug-slider" title="Volume of the tones and the heartbeat">
         <span class="hug-label">Volume</span>
         <input type="range" id="volume" min="0" max="100" step="1" value="50" aria-label="Volume">
         <span class="hug-value" id="volume-value">50%</span>
       </span>
-      <span class="hug-slider" title="Closing heartbeat strength, compared with the tone. 1.0× is as strong as the tone.">
-        <span class="hug-label">Hug</span>
+      <span class="hug-slider" title="Strength of the closing heartbeat. 1.0× is as strong as the tone, or as the vest when it is on.">
+        <span class="hug-label">Heartbeat</span>
         <input type="range" id="hug-strength" min="0.5" max="1.4" step="0.1" value="1.0" aria-label="Closing heartbeat strength">
         <span class="hug-value" id="hug-value">1.0&times;</span>
       </span>
-      <span style="margin-left:8px;border-left:1px solid rgba(255,255,255,0.1);padding-left:8px;" id="freq-selector"></span>
+      <span id="freq-selector"></span>
     </div>
   </div>
 
   <div id="ble-warning" class="ble-warning">Web Bluetooth not available. Use Chrome or Edge.</div>
-
-  <!-- Baseline capture banner (spec §5) -->
-  <div id="baseline-banner" class="baseline-banner">
-    <span class="bb-label">Baseline</span>
-    <span class="bb-msg">Sit quietly — capturing your arriving state. No audio will play yet.</span>
-    <span class="bb-sq" title="Per-regime signal quality">
-      <span class="sq-pip" id="sq-pip-gut"   title="GUT"></span>
-      <span class="sq-pip" id="sq-pip-heart" title="HEART"></span>
-      <span class="sq-pip" id="sq-pip-head"  title="HEAD"></span>
-    </span>
-    <span class="bb-countdown"><span id="bb-countdown-value">90</span>s remaining</span>
-  </div>
 
   <!-- Combined info bar -->
   <div class="info-bar">
@@ -1164,29 +1425,92 @@
       <span class="status-dot dot-disconnected"></span>
       <span>Muse: <span class="status-text">OFF</span></span>
     </div>
-    <span class="info-sep">|</span>
     <span id="data-flow">--</span>
-    <span class="info-sep">|</span>
     <span class="session-item"><span class="label">STATE:</span> <span class="value" id="current-state">IDLE</span></span>
-    <span class="session-item"><span class="label">Session:</span> <span class="value" id="session-time">00:00</span></span>
     <span class="session-item"><span class="label">In state:</span> <span class="value" id="state-time">00:00</span></span>
-    <span id="current-frequency" style="display:none"></span>
     <span id="cascade-info" style="display:none"></span>
     <span id="arrival-chip" class="arrival-chip">
       <span class="ac-label">Arrival</span>
       <span class="ac-value" id="arrival-chip-value">--</span>
     </span>
-    <span id="cvb-indicator" class="cvb-indicator" title="How your readings compare with your first minutes">
-      <span class="cvb-dot"></span>
-      <span class="cvb-label" id="cvb-label"></span>
-    </span>
   </div>
 
-  <!-- One plain line: why nothing is playing, or what to check -->
-  <div id="session-line" class="session-line hidden" role="status"></div>
+  <!-- The two rows that stay in reach on a phone: the vest, and what happens now -->
+  <div class="session-bars">
+
+  <!-- The vest: what it plays. Ease off stays in reach while it is on. -->
+  <div id="vest-bar" class="vest-bar hidden">
+    <fieldset class="vest-modes">
+      <legend>Vest</legend>
+      <label><input type="radio" name="vest-mode" value="off" checked>Off</label>
+      <label><input type="radio" name="vest-mode" value="tone">Tone</label>
+      <label><input type="radio" name="vest-mode" value="flow">Flow</label>
+      <label><input type="radio" name="vest-mode" value="hug">Hug</label>
+    </fieldset>
+    <button id="vest-ease" class="btn vest-ease hidden">Ease off</button>
+  </div>
+
+  <!-- What happens now: before a session what to do first, then the time, the quiet start or the tone, and Stop -->
+  <div id="now-bar" class="now-bar">
+    <div class="now-time"><span class="label">Session</span><span id="session-time">00:00</span></div>
+    <div class="now-say">
+      <div id="now-next" class="now-next"></div>
+      <!-- Baseline capture (spec §5) -->
+      <div id="baseline-banner" class="baseline-banner">
+        <div class="bb-msg">Sit quietly — capturing your arriving state. No audio will play yet.</div>
+        <div class="bb-head">
+          <span class="bb-label">Baseline</span>
+          <span class="bb-sq" title="Per-regime signal quality">
+            <span class="sq-pip" id="sq-pip-gut"   title="GUT"></span>
+            <span class="sq-pip" id="sq-pip-heart" title="HEART"></span>
+            <span class="sq-pip" id="sq-pip-head"  title="HEAD"></span>
+          </span>
+          <span class="bb-countdown"><span id="bb-countdown-value">90</span>s remaining</span>
+        </div>
+      </div>
+      <div id="current-frequency" class="now-tone" style="display:none"></div>
+      <div class="now-under">
+        <!-- One plain line: why nothing is playing, or what to check. Under the vest row, so that Ease off stays where it is when it comes -->
+        <div id="session-line" class="session-line hidden" role="status"></div>
+        <div id="cvb-indicator" class="cvb-indicator" title="How your readings compare with your first minutes">
+          <span class="cvb-dot"></span>
+          <span class="cvb-label" id="cvb-label"></span>
+        </div>
+      </div>
+    </div>
+    <button id="btn-stop-now" class="btn btn-stop">Stop Session</button>
+    <button id="btn-stop-tone" class="btn btn-stop">Stop</button>
+  </div>
+
+  </div>
 
   <!-- Main content -->
   <div class="main-grid">
+
+    <!-- What the vest is doing and why -->
+    <section id="vest-panel" class="vest-panel hidden" aria-label="What the vest is doing">
+      <canvas id="vest-torus" class="vest-torus" role="img" aria-label="Aetheria's picture of the heart's field: a ring of lines that rises through the middle, spills over and returns underneath"></canvas>
+      <div class="vest-now">
+        <div id="vest-pace" class="vest-pace"></div>
+        <div id="vest-line" class="vest-line" role="status"></div>
+      </div>
+      <div class="vest-words">
+        <div id="vest-how" class="vest-how"></div>
+        <div id="vest-care" class="vest-care"></div>
+      </div>
+      <div class="vest-foot">
+        <div id="vest-seen" class="vest-seen"></div>
+        <details class="vest-more">
+          <summary>About the vest and the picture</summary>
+          <p>Aetheria pictures the heart's field as a torus, a ring that rises, spills over and returns. The vest gives an impression of it with swell and pitch. It cannot move up and down your body.</p>
+          <p>Your heart beats a little faster and a little slower in turn, mostly with your breath. That slow up and down is your heart's wave.</p>
+          <p>With Flow on, the Lab looks at the last minute and a half of that wave. You may breathe along without it showing. And now and then it keeps the vest's pace for a while by chance. When the wave is clear and slower than the vest, the vest follows it, down to 3 breaths a minute, and comes back up with it. You do not have to go slower.</p>
+          <p>Set Volume for your ears first. Then use only Sensation on the vest for the feeling. Start low.</p>
+          <p><a class="vest-check-link vest-do" href="vest-check.html" target="_blank" rel="noopener">Does my strap hear my vest?</a>
+          <button id="vest-safety-again" class="vest-do">Who should not wear the vest</button></p>
+        </details>
+      </div>
+    </section>
 
     <!-- Arrival-state card (shows once after baseline classifies). In the page, not over it: Stop stays in reach. -->
     <div id="arrival-summary-modal" class="arrival-summary hidden">
@@ -1217,7 +1541,7 @@
     <!-- Right: Coherence + Metrics + Log -->
     <div class="panel right-col">
       <div class="coherence-section">
-        <div class="panel-title">Biofield Coherence</div>
+        <div class="panel-title">Biofield Coherence<span id="with-vest" class="hidden"> · with the vest</span></div>
         <div id="coherence-container"></div>
       </div>
 
@@ -1268,6 +1592,8 @@
   (() => {
     const modal = document.getElementById('disclaimer-modal');
     const btn = document.getElementById('disclaimer-accept');
+    const app = document.querySelector('.app');
+    app.inert = true; // the keyboard too has to go through the welcome first
 
     // Block Escape from dismissing the disclaimer
     document.addEventListener('keydown', (e) => {
@@ -1278,37 +1604,31 @@
       modal.classList.add('fading');
       setTimeout(() => {
         modal.remove();
+        app.inert = false;
         document.dispatchEvent(new CustomEvent('aetheria:disclaimer-acknowledged'));
       }, 250);
     });
 
+    // The Stop in the bar presses the one that lies over everything: it works with the scripts of an older version too
+    document.getElementById('btn-stop-now').addEventListener('click', () => document.getElementById('btn-stop-over').click());
+
     // Tutorial — toggled via header "?" button, dismissible via button or Escape
     const tutorial = document.getElementById('tutorial-modal');
-    document.getElementById('btn-guide').addEventListener('click', () => {
-      tutorial.classList.remove('hidden');
-    });
-    document.getElementById('tutorial-close').addEventListener('click', () => {
-      tutorial.classList.add('hidden');
-    });
+    // Open: the keyboard goes to the title, and not to what lies behind. Close: back to the button that opened it.
+    const open = (card) => { card.classList.remove('hidden'); card.scrollTop = 0; app.inert = true; const h = card.querySelector('h1'); h.tabIndex = -1; h.focus(); };
+    const close = (card, opener) => { card.classList.add('hidden'); app.inert = !!document.querySelector('.modal-overlay:not(.hidden)'); document.getElementById(opener).focus({ preventScroll: true }); };
+    document.getElementById('btn-guide').addEventListener('click', () => open(tutorial));
+    for (const id of ['tutorial-close', 'tutorial-x']) document.getElementById(id).addEventListener('click', () => close(tutorial, 'btn-guide'));
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !tutorial.classList.contains('hidden')) {
-        tutorial.classList.add('hidden');
-      }
+      if (e.key === 'Escape' && !tutorial.classList.contains('hidden')) close(tutorial, 'btn-guide');
     });
 
     // Links & Resources — toggled via header "☍" button
     const linksModal = document.getElementById('links-modal');
-    document.getElementById('btn-links').addEventListener('click', () => {
-      linksModal.classList.remove('hidden');
-      linksModal.scrollTop = 0;
-    });
-    document.getElementById('links-close').addEventListener('click', () => {
-      linksModal.classList.add('hidden');
-    });
+    document.getElementById('btn-links').addEventListener('click', () => open(linksModal));
+    for (const id of ['links-close', 'links-x']) document.getElementById(id).addEventListener('click', () => close(linksModal, 'btn-links'));
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !linksModal.classList.contains('hidden')) {
-        linksModal.classList.add('hidden');
-      }
+      if (e.key === 'Escape' && !linksModal.classList.contains('hidden')) close(linksModal, 'btn-links');
     });
   })();
 </script>

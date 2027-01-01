@@ -7,10 +7,15 @@
 //
 // Carriers are placed in the 200-400 Hz range (comfortable hearing).
 //
-//   voices -> tone bus -> volume -> limiter -> speakers
-//   heartbeat -> pulse bus -^
+//   voices -> tone bus -> room -> volume -> limiter -> speakers
+//   heartbeat ------> pulse bus -^
+//   vest voice -----> vest bus --^
 
-import { TONE_LEVEL, Glide, Voice, makeLimiter } from './voice.js';
+import { TONE_LEVEL, Glide, Ramp, Voice, makeLimiter } from './voice.js';
+
+/** The tones' level while the vest is on, -1.9 dB. Two tones crossing (0.24) and the vest (0.08) then
+ *  stay under the limiter's knee (0.28). The higher carriers sound louder, so the ears hardly notice. */
+const VEST_ROOM = 0.8;
 
 export class BinauralPlayer {
   constructor(audioContext) {
@@ -21,12 +26,18 @@ export class BinauralPlayer {
     this._volume.connect(limiter);
     limiter.connect(ctx.destination);
 
+    this._room = ctx.createGain();
+    this._room.connect(this._volume);
+    this._roomLevel = new Ramp(this._room.gain, 1);
     this._toneBus = ctx.createGain();
-    this._toneBus.connect(this._volume);
+    this._toneBus.connect(this._room);
     this._toneLevel = new Glide(this._toneBus.gain, 1);
     this._pulseBus = ctx.createGain();
     this._pulseBus.connect(this._volume);
     this._pulseLevel = new Glide(this._pulseBus.gain, 1);
+    this._vestBus = ctx.createGain();
+    this._vestBus.connect(this._volume);
+    this._vestLevel = new Glide(this._vestBus.gain, 1);
 
     this._merger = ctx.createChannelMerger(2);
     this._merger.connect(this._toneBus);
@@ -34,6 +45,9 @@ export class BinauralPlayer {
     // Current playing state
     this._left = null;
     this._right = null;
+    this._rights = [];        // the right ear's voices that still sound, also those fading out
+    this._carrierHz = 200;
+    this._carrier = null;     // the glide of the left ear's carrier; the right ear keeps its distance to it
     this._currentFreq = null;
     this._playing = false;
   }
@@ -54,13 +68,21 @@ export class BinauralPlayer {
     if (this.ctx.state === 'suspended') await this.ctx.resume();
 
     // Left ear: one carrier that stays. Two of them crossing would beat against each other.
-    if (!this._left) this._left = new Voice(this.ctx, carrierBaseHz, this._merger, 0, 0);
-    this._left.osc.frequency.value = carrierBaseHz;
+    this.setCarrier(carrierBaseHz, crossfadeSec);
+    if (!this._left) {
+      this._left = new Voice(this.ctx, carrierBaseHz, this._merger, 0, 0);
+      this._carrier = new Ramp(this._left.osc.frequency, carrierBaseHz);
+    }
+    const now = this.ctx.currentTime;
+    if (this._carrier.end <= now) this._left.osc.frequency.value = carrierBaseHz;
     this._left.fadeTo(TONE_LEVEL, crossfadeSec);
 
     // Right ear: the old tone glides down while the new one glides up.
     if (this._right) this._right.end(crossfadeSec);
-    this._right = new Voice(this.ctx, carrierBaseHz + targetFreqHz, this._merger, 0, 1);
+    this._right = new Voice(this.ctx, this._carrier.at(now) + targetFreqHz, this._merger, 0, 1);
+    this._right.beat = targetFreqHz;
+    if (this._carrier.end > now) this._follow(this._right, now);
+    this._rights = [...this._rights.filter((v) => v.until > now), this._right];
     this._right.fadeTo(TONE_LEVEL, crossfadeSec);
 
     this._currentFreq = targetFreqHz;
@@ -77,11 +99,32 @@ export class BinauralPlayer {
     this._currentFreq = null;
   }
 
-  /** Make room for the heartbeat: the tone dips, and comes back by itself after `sec` seconds. */
-  duck(sec, downSec = 0.8, upSec = 3) {
+  /** Move both ears' carriers together. The difference between the ears, which is the tone, stays as it is. */
+  setCarrier(hz, sec = 3) {
+    if (hz === this._carrierHz) return;
+    this._carrierHz = hz;
+    if (!this._left) return;
     const now = this.ctx.currentTime;
-    this._toneLevel.to(0, downSec, now);
-    this._toneLevel.to(1, upSec, now + downSec + sec);
+    this._carrier.to(hz, sec, now);
+    for (const v of this._rights) if (v.until > now) this._follow(v, now);
+  }
+
+  /** A right-ear voice goes along with the carrier's glide from here on. */
+  _follow(voice, now) { this._carrier.draw(voice.osc.frequency, now, this._carrier.end - now, voice.beat); }
+
+  /** While the vest is on, the tones make a little room for it. */
+  makeRoom(on, sec = 3) { this._roomLevel.to(on ? VEST_ROOM : 1, sec, this.ctx.currentTime); }
+
+  /** Make room for the heartbeat: the tone dips, and comes back by itself after `sec` seconds. */
+  duck(sec, downSec = 0.8, upSec = 3) { this._dip(this._toneLevel, sec, downSec, upSec); }
+
+  /** The same for the vest. */
+  duckVest(sec, downSec = 0.8, upSec = 3) { this._dip(this._vestLevel, sec, downSec, upSec); }
+
+  _dip(level, sec, downSec, upSec) {
+    const now = this.ctx.currentTime;
+    level.to(0, downSec, now);
+    level.to(1, upSec, now + downSec + sec);
   }
 
   /** Quiet any heartbeat that is still sounding (Stop was pressed). */
@@ -105,4 +148,7 @@ export class BinauralPlayer {
 
   /** Where the heartbeat joins. */
   get pulseBus() { return this._pulseBus; }
+
+  /** Where the vest voice joins. */
+  get vestBus() { return this._vestBus; }
 }

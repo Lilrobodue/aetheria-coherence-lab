@@ -18,6 +18,7 @@ const SIGNAL_CONFIGS = [
   {
     stream: 'Aetheria_EEG',
     title: 'EEG AF7 / AF8',
+    label: 'AF7',
     color: '#7c4dff',
     windowSec: 3,
     isBatched: true, // handled specially
@@ -34,6 +35,7 @@ const SIGNAL_CONFIGS = [
   {
     stream: 'Aetheria_fNIRS',
     title: 'fNIRS HbO / HbR',
+    label: 'HbO',
     color: '#ff5252',
     windowSec: 30, // blood oxygen moves slowly: one wave takes 10 seconds or more
     extractWindow: (payload) => payload.series ? [payload.series.hbO, payload.series.hbR] : [],
@@ -71,7 +73,7 @@ export class SignalPanel {
         lineWidth: 1.2
       });
 
-      const seriesIdx = plot.addSeries(config.title, config.color);
+      const seriesIdx = plot.addSeries(config.label ?? config.title, config.color);
 
       // Extra series (e.g. fNIRS HbR alongside HbO, or EEG AF8 alongside AF7)
       const extraIndices = [];

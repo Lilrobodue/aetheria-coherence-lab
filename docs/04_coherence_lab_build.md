@@ -61,9 +61,19 @@ aetheria-lab/
 │
 ├── delivery/
 │   ├── audio-binaural.js       # Web Audio binaural beat generator
-│   ├── haptic-woojer.js        # Woojer Strap 3 driver (audio sub-channel)
+│   ├── haptic-woojer.js        # the chest undertone, while the vest control is Off
+│   ├── vest-voice.js           # what the vest plays: Tone, Flow or Hug
 │   ├── heartbeat-signature.js  # the closing LUB-dub end pattern
 │   └── delivery-coordinator.js # orchestrates audio + haptic in sync
+│
+├── vest/
+│   ├── pitch.js                # a tone's pitch for the body, 45 to 90 Hz (Flow rises to 99)
+│   ├── vest-loop.js            # what the vest should do next, and why (pure, one step a second)
+│   ├── in-step.js              # does the heart's wave go in step with the vest? and what is its own pace?
+│   ├── vest-controller.js      # connects the loop to the sensors, the sound and the screen
+│   ├── echo-check.js           # is the strap counting the vest's thumps?
+│   ├── head-pulse.js           # a second pulse, from the headband's light sensor
+│   └── vest-check.js           # the Vest check page (vest-check.html)
 │
 ├── recording/
 │   ├── session-recorder.js     # writes session JSON
@@ -75,6 +85,7 @@ aetheria-lab/
 │   ├── signal-panel.js         # raw ECG/EEG/fNIRS plots
 │   ├── feature-panel.js        # derived feature plots
 │   ├── coherence-panel.js      # per-regime + TCS gauges
+│   ├── vest-panel.js           # the vest control, its panel and the ring
 │   ├── state-panel.js          # current state, current frequency, transition log
 │   └── plot-base.js            # shared lightweight plot helper (Canvas-based)
 │
@@ -110,20 +121,19 @@ The lab assumes a specific hardware topology that the delivery modules are built
 - Muse S Athena headband → Web Bluetooth → publishes EEG, fNIRS, PPG, IMU streams
 
 **Delivery (audio out via single wired stereo path):**
-- Host device's 3.5mm stereo output → powered passive splitter with independent per-output volume controls → both headphones AND Woojer Strap 3 simultaneously
-- Headphones receive the binaural carriers and the brain reconstructs the beat
-- Woojer receives the same stereo signal and delivers it as tactile sensation
-- Per-device volume is set at the physical splitter knobs, not in software
-- Software controls only the *signal content* — frequency, mix balance between binaural carrier and any sub-octave haptic component, master mute
+- Host device's 3.5 mm stereo output → the 3.5 mm input of the Woojer Vest 4 → headphones plugged into the vest. No splitter. (A Strap 3 still works, with a splitter.)
+- Headphones and vest receive the same stereo signal. The headphones play all of it, the vest turns the low part (1 to 250 Hz) into vibration
+- Loudness is set with Volume, the strength of the vibration with Sensation, both on the vest. The app never makes the sound louder so that more is felt
+- Software controls the *signal content*: the two carriers, and the vest voice at 45 to 99 Hz on its own way into the volume
 
 **Critical implications for the code:**
-1. There is **only one audio output device** from the browser's perspective. The default Web Audio destination routes to both headphones and Woojer simultaneously through the splitter.
+1. There is **only one audio output device** from the browser's perspective. The default Web Audio destination reaches the vest, and the headphones through the vest.
 2. The delivery modules do **not** need to enumerate audio devices or pick an output. They use the default `AudioContext.destination`.
-3. The binaural left/right channels are generated in software using stereo `OscillatorNode`s with `ChannelMergerNode` or `StereoPannerNode`. This works identically for the headphones and the Woojer because the splitter is passive.
-4. For frequencies above the Woojer's 800 Hz upper range, the driver mixes a sub-octave sine into the stereo signal at low amplitude. The headphones perceive it as a subtle bass undertone; the Woojer feels it as the dominant tactile signal.
-5. **No Bluetooth audio.** Bluetooth is used only for the two BLE sensor data streams. The Woojer is wired, not BT-paired, in this configuration.
+3. The binaural left/right channels are generated in software using stereo `OscillatorNode`s with `ChannelMergerNode` or `StereoPannerNode`. Left and right reach the headphones and the vest alike.
+4. The vest is rated 1 to 250 Hz, not 800. With the vest control on Tone, Flow or Hug, `vest-voice.js` plays the tone's body pitch (45 to 90 Hz, in Flow up to 99), the old undertone is silent and the carriers sit at 300 Hz. With it Off, the app plays as it did before: a tone above 800 Hz gets an undertone some octaves lower.
+5. **No Bluetooth audio.** Bluetooth is used only for the two BLE sensor data streams. The vest is wired, not paired.
 
-This topology is documented in detail in Doc 1 §1.5 with the full rationale (zero latency for the heartbeat end-signature, no codec compression of the GUT-regime sub-bass, no pairing conflicts with the BLE sensor stack).
+This topology is documented in detail in Doc 1 §1.5 with the full rationale (no delay, no codec in the way of the low pitches, no pairing conflicts with the BLE sensor stack).
 
 ---
 
@@ -152,6 +162,7 @@ export const bus = new EventBus();
 **Stream names** (mirror Doc 1's LSL streams):
 - `Aetheria_ECG`, `Aetheria_RR`, `Aetheria_EEG`, `Aetheria_fNIRS`, `Aetheria_PPG`, `Aetheria_IMU`
 - `Aetheria_Audio`, `Aetheria_Haptic`
+- `Aetheria_Vest` (once a second while the vest control is not Off)
 - `Aetheria_Features`, `Aetheria_Coherence`, `Aetheria_State`, `Aetheria_Prescription`
 
 **Why this works:** `EventTarget` is built into every browser, has zero dependencies, and gives you the same publish/subscribe pattern LSL provides — minus the cross-process synchronization, which we don't need because everything runs in one tab. Timestamps come from `performance.now()` which has sub-millisecond resolution, more than enough for our 1 Hz update cycle.
@@ -295,15 +306,34 @@ export class BinauralPlayer {
 // delivery/haptic-woojer.js
 export class WoojerDriver {
   constructor(audioContext)
-  // Routes via the host's default 3.5mm output, which is split passively
-  // to both headphones and the Woojer. The Woojer receives the same stereo
-  // signal as the headphones; per-output volume is set at the physical splitter.
-  // For octave-shifted haptic frequencies, this driver mixes a sub-octave
-  // sine into the same stereo channels at controlled amplitude.
+  // The undertone while the vest control is Off: for a tone above 800 Hz, a sine
+  // some octaves lower in the same stereo signal. Silent while the vest is on.
   async play(freqHz)
   async stop()
-  setSubOctaveAmplitude(0to1)               // controls the haptic-only mix component
 }
+
+// delivery/vest-voice.js
+export class VestVoice {
+  constructor(ctx, destination)
+  setMode('off' | 'tone' | 'flow' | 'hug', fadeSec)
+  setTone(hz, fadeSec); setPace(perMinute); setLevel(0to1, sec)
+  pump()                                    // plans ahead on the audio clock, call it once a second
+  get now()                                 // { mode, phase, level, pitch }
+  thumps(since)                             // when each LUB was played
+}
+
+// vest/vest-loop.js
+export class VestLoop {
+  setMode(mode, t); easeOff(t)
+  step(input)                               // once a second: { mode, state, voice, pace, level, line, reason, seen, heartTrusted }
+}
+
+// vest/in-step.js
+export class InStep {
+  reset(); add(t, phase, pace)              // once a second: where the vest stands in its breath
+  says(t, rr, beatT)                        // true: the heart's wave goes with the vest. false: it does not show. null: not known
+}
+export function readOwn(t, rr, beatT, known)   // the person's own wave now: { pace, share, size, clear }, or null
 
 // delivery/heartbeat-signature.js
 export async function playHeartbeatSignature(woojer, freqHz) {
@@ -317,6 +347,8 @@ export class DeliveryCoordinator {
   start()
   // Subscribes to: 'Aetheria_Prescription'
   // Publishes to:  'Aetheria_Audio', 'Aetheria_Haptic'
+  get vest()                                // the VestVoice
+  setVestOn(boolean)
 }
 ```
 
@@ -438,12 +470,12 @@ The temptation is to build everything before testing anything. Resist. Here's th
 
 ### Phase 4 — Delivery
 18. `delivery/audio-binaural.js` — make it play a tone, any tone, on command
-19. `delivery/haptic-woojer.js` — verify Woojer responds (BT vs wired test goes here)
+19. `delivery/haptic-woojer.js`, `delivery/vest-voice.js` — verify the vest responds, by cable
 20. `delivery/heartbeat-signature.js`
 21. `config/frequencies.json` — load the 27-frequency library
 22. `delivery/delivery-coordinator.js`
 
-**Milestone 4:** Manual frequency selection from a dropdown plays through binaural + Woojer. Test the heartbeat end-signature in isolation. Verify no audio-haptic desync.
+**Milestone 4:** Manual frequency selection from a dropdown plays through the headphones and the vest. Test the heartbeat end-signature in isolation. Verify no audio-haptic desync.
 
 ### Phase 5 — Policy (the brain)
 23. `policy/arousal-anchor.js`
@@ -489,7 +521,7 @@ Before trusting any prescription decision, run these test sessions in order:
 **Test 4 — Manual delivery (Phase 4 complete):**
 - Play each of the 27 frequencies manually for 30 s each
 - Confirm binaural is producing the correct difference frequency (use a tone analyzer if uncertain)
-- Confirm Woojer is delivering haptic at the right frequency or correct sub-octave
+- With the vest on Tone, Flow and Hug, confirm that each is felt, and run the Vest check once
 - Test the heartbeat end-signature in isolation — does it feel right?
 
 **Test 5 — First closed-loop session (Phase 5 complete):**

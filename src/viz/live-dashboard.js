@@ -2,6 +2,8 @@
 // The main observability window. Orchestrates all viz panels and displays
 // sensor status, session state, and the transition log.
 
+import { esc } from './plot-base.js';
+
 export class LiveDashboard {
   constructor(bus) {
     this.bus = bus;
@@ -99,7 +101,7 @@ export class LiveDashboard {
       const typeClass = `log-${entry.type}`;
       return `<div class="log-entry ${typeClass}">
         <span class="log-time">${entry.time}</span>
-        <span class="log-msg">${entry.message}</span>
+        <span class="log-msg">${esc(entry.message)}</span>
       </div>`;
     }).join('');
   }

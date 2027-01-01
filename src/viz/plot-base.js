@@ -4,6 +4,9 @@
 
 const QUIET_SEC = 8;
 
+/** Text from outside (a file's name, an error) as plain text in HTML. */
+export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
 export class PlotBase {
   constructor(canvas, options = {}) {
     this.canvas = canvas;
@@ -13,7 +16,7 @@ export class PlotBase {
       backgroundColor: '#1a1a2e',
       gridColor: 'rgba(255,255,255,0.08)',
       axisColor: 'rgba(255,255,255,0.3)',
-      labelColor: 'rgba(255,255,255,0.6)',
+      labelColor: 'rgba(255,255,255,0.75)',
       lineWidth: 1.5,
       fps: 10,
       windowSec: 5,          // visible time window
@@ -179,7 +182,7 @@ export class PlotBase {
         ctx.textBaseline = 'alphabetic';
         ctx.fillText(options.title, margin.left, margin.top - 10);
       }
-      ctx.fillStyle = 'rgba(255,255,255,0.4)';
+      ctx.fillStyle = 'rgba(255,255,255,0.6)';
       ctx.font = '15px monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -247,12 +250,12 @@ export class PlotBase {
     // Draw Y labels
     if (options.showLabels) {
       ctx.fillStyle = options.labelColor;
-      ctx.font = '10px monospace';
+      ctx.font = '12px monospace';
       ctx.textAlign = 'right';
       for (let i = 0; i <= 4; i++) {
         const y = margin.top + (i / 4) * plotH;
         const val = yMax - (i / 4) * (yMax - yMin);
-        ctx.fillText(this._formatValue(val), margin.left - 5, y + 3);
+        ctx.fillText(this._formatValue(val), margin.left - 5, y + 4);
       }
     }
 
@@ -288,7 +291,7 @@ export class PlotBase {
 
     // Draw series labels (legend)
     if (this._series.length > 1) {
-      ctx.font = '10px monospace';
+      ctx.font = '12px monospace';
       ctx.textAlign = 'right';
       for (let i = 0; i < this._series.length; i++) {
         const s = this._series[i];

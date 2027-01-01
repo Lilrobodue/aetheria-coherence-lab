@@ -13,6 +13,7 @@
 import { sharedAboveChance } from './shared.js';
 import { PhaseTransitionDetector } from './phase-transition.js';
 import { RegimeLines } from '../coherence/lines.js';
+import { BEAT_WINDOW_SEC } from '../features/beat-spectrum.js';
 
 /**
  * Compose BCS from its three components, tolerating a null sharedEnergy.
@@ -57,6 +58,9 @@ export class BCSEngine {
     // The three lines over the last minute, from the 1 Hz features.
     this._lines = new RegimeLines();
 
+    // Until when the strap's beats may hold thumps of the vest, as in the coherence engine.
+    this._doubtUntil = -Infinity;
+
     // BCS history kept for any future analysis (rolling buffer).
     this._bcsHistory = [];
 
@@ -92,6 +96,9 @@ export class BCSEngine {
       this.bus.subscribe('Aetheria_Features', (p) => {
         if (p.type !== 'all_features') return;
         this._lines.add(p, p.timestamp);
+      }),
+      this.bus.subscribe('Aetheria_Vest', (p) => {
+        if (p.heartTrusted === false) this._doubtUntil = p.timestamp + BEAT_WINDOW_SEC;
       })
     );
 
@@ -126,7 +133,7 @@ export class BCSEngine {
   }
 
   _compute() {
-    const { gut, heart, head } = this._lines.get();
+    const { gut, heart, head } = performance.now() / 1000 < this._doubtUntil ? {} : this._lines.get();
     let m = { kuramoto: NaN, sharedEnergy: null, sharedEnergyQuality: 'low_variance', mutualInfo: NaN };
     if (gut && heart && head) {
       try {

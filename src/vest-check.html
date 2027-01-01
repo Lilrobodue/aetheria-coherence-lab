@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0a0a0a">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <title>Vest check · Aetheria Coherence Lab</title>
+  <style>
+    :root {
+      --bg-primary: #0a0a14; --bg-secondary: #0d0d1a; --bg-panel: #111128; --border: rgba(255,255,255,0.14);
+      --text-primary: rgba(255,255,255,0.9); --text-secondary: rgba(255,255,255,0.76);
+      --accent: #b39dff; --success: #00e676; --warning: #ffc107; --error: #ff7b7b; --warm: #ffc9a0;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: 'Consolas', 'SF Mono', 'Fira Code', monospace; font-size: 15px; line-height: 1.6;
+      background: var(--bg-primary); color: var(--text-primary);
+    }
+    main { max-width: 680px; margin: 0 auto; padding: 24px 16px calc(64px + env(safe-area-inset-bottom, 0px)); }
+    h1 { font-size: 20px; color: var(--accent); letter-spacing: 1px; margin-bottom: 8px; }
+    h2 { font-size: 16px; margin-bottom: 8px; }
+    p { margin-bottom: 10px; color: var(--text-secondary); }
+    p strong, .strong { color: var(--text-primary); }
+    a { color: var(--accent); }
+    a.back { display: inline-flex; align-items: center; min-height: 44px; }
+    section { background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-top: 16px; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 4px; }
+    button {
+      min-height: 44px; padding: 10px 16px; border: 1px solid var(--accent); border-radius: 6px;
+      background: var(--bg-panel); color: var(--accent); font: inherit; cursor: pointer;
+    }
+    button:hover:not(:disabled) { background: rgba(124,77,255,0.18); }
+    button:disabled, button.go:disabled { color: rgba(255,255,255,0.55); border-color: rgba(255,255,255,0.18); background: none; cursor: not-allowed; }
+    .row + .row, #ab-ask, #save-ab { margin-top: 10px; }
+    button.go { border-color: var(--success); color: var(--success); font-weight: bold; }
+    #safety-yes { background: rgba(124,77,255,0.32); color: #fff; font-weight: bold; }
+    button.stop { border-color: var(--error); color: var(--error); background: #2a1018; min-width: 150px; min-height: 48px; font-weight: bold; }
+    button[aria-pressed="true"] { background: rgba(124,77,255,0.35); color: #fff; }
+    :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+    .status { margin: 8px 0 0; }
+    .status:empty { margin: 0; }
+    label.slide { display: flex; align-items: center; gap: 10px; flex: 1 1 220px; min-height: 44px; }
+    input[type=range] { -webkit-appearance: none; appearance: none; flex: 1; min-width: 80px; height: 44px; background: transparent; cursor: pointer; }
+    input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: rgba(255,255,255,0.3); }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; margin-top: -8px; border-radius: 50%; background: var(--accent); }
+    input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: rgba(255,255,255,0.3); }
+    input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border: 0; border-radius: 50%; background: var(--accent); }
+    #volume-value { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
+    summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--accent); }
+    summary::before { content: '\25B8'; margin-right: 8px; }
+    details[open] summary::before { content: '\25BE'; }
+    .hidden { display: none !important; }
+
+    /* The run: what is playing now and how long it still takes */
+    #run { text-align: center; border-color: rgba(124,77,255,0.5); }
+    #run-part { font-size: 20px; font-weight: bold; }
+    #run-say { min-height: 72px; color: var(--text-primary); } /* room for its longest line, so Stop stays where it is */
+    #run-left { font-size: 44px; line-height: 1.3; font-weight: bold; color: var(--warm); font-variant-numeric: tabular-nums; }
+    .parts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 12px 0 16px; font-size: 13px; color: var(--text-secondary); }
+    .parts span { display: block; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.1); overflow: hidden; margin-bottom: 4px; }
+    .parts i { display: block; height: 100%; width: 0; background: #7c4dff; }
+
+    #answer { font-size: 18px; line-height: 1.5; font-weight: bold; }
+    .scroll { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; font-size: 13px; line-height: 1.5; margin: 12px 0; font-variant-numeric: tabular-nums; }
+    th, td { text-align: left; padding: 6px 8px 6px 0; border-bottom: 1px solid var(--border); font-weight: normal; }
+    th { color: var(--text-secondary); }
+    caption { text-align: left; font-size: 15px; line-height: 1.5; color: var(--text-primary); margin-bottom: 8px; padding: 8px 12px; background: rgba(255,201,160,0.07); border-left: 3px solid var(--warm); }
+    @media (max-width: 420px) { #run-say { min-height: 96px; } section { padding: 14px 12px; } th, td { padding-right: 6px; } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+  </style>
+</head>
+<body>
+<main>
+  <p><a class="back" href="index.html">&larr; Coherence Lab</a></p>
+  <h1>Vest check</h1>
+  <p class="strong">Does my strap hear my vest?</p>
+  <p>The vest shakes the chest, and the heart strap listens on the chest. It may take a thump of the vest for a heartbeat. This check looks for it. It takes 8 minutes: quiet, Hug, quiet, Flow, two minutes each.</p>
+
+  <section id="safety" aria-labelledby="safety-title">
+    <h2 id="safety-title">Before you wear the vest</h2>
+    <div id="safety-words"></div>
+    <button id="safety-yes">I have read this</button>
+  </section>
+
+  <section aria-labelledby="wear-title">
+    <h2 id="wear-title">1. Put it on</h2>
+    <p>The strap goes on the skin, under the vest, with its pads wet. Turn the vest on. Cable from this device into the vest's 3.5 mm in, headphones into the vest. No headphone socket on your phone? Use a USB-C adapter. The headband is not needed.</p>
+    <div class="row">
+      <button id="connect-strap" class="go">Connect H10</button>
+      <button id="connect-band">Connect Muse</button>
+    </div>
+    <p class="status"><span id="sensors" role="status">Nothing connected yet.</span> <span id="heart"></span></p>
+  </section>
+
+  <section aria-labelledby="set-title">
+    <h2 id="set-title">2. Set the strength</h2>
+    <p>Start with Sensation on the vest low. Press Feel Hug. While it plays, set Volume for your ears, then turn Sensation up, as strong as you would ever use it. Press it again as often as you like. The stronger it is, the more this check can tell.</p>
+    <div class="row">
+      <label class="slide">Volume <input type="range" id="volume" min="0" max="100" step="1"> <span id="volume-value"></span></label>
+      <button id="feel" disabled>Feel Hug for 10 s</button>
+    </div>
+  </section>
+
+  <section aria-labelledby="check-title">
+    <h2 id="check-title">3. Check</h2>
+    <p>Sit still, do not talk, breathe your own way. You can stop at any time.</p>
+    <button id="start" class="go" disabled>Start the check</button>
+    <p id="why-not" class="status"></p>
+  </section>
+
+  <section id="run" class="hidden" aria-label="The check is running">
+    <div id="run-part" role="status"></div>
+    <div id="run-left" role="timer" aria-live="off"></div>
+    <p id="run-say"></p>
+    <div class="parts" aria-hidden="true">
+      <div><span><i></i></span>quiet</div><div><span><i></i></span>Hug</div><div><span><i></i></span>quiet</div><div><span><i></i></span>Flow</div>
+    </div>
+    <button id="stop" class="stop">Stop</button>
+  </section>
+
+  <section id="result" class="hidden" aria-labelledby="answer">
+    <div id="answer" tabindex="-1"></div>
+    <p id="answer-why"></p>
+    <p id="plain-beat" class="hidden"></p>
+    <div class="scroll"><table id="numbers"></table></div>
+    <button id="save">Save the result and the heartbeats as a file</button>
+    <p class="status">The file stays on this device. It holds your heartbeats, so share it only if you want to.</p>
+  </section>
+
+  <section aria-labelledby="ab-title">
+    <h2 id="ab-title">Which felt more like flow?</h2>
+    <p>Two versions of Flow, half a minute each. Breathe your own way: you do not have to go along. Feel both, then choose. What the difference is, you see afterwards.</p>
+    <div class="row">
+      <button id="feel-a" disabled>Feel A</button>
+      <button id="feel-b" disabled>Feel B</button>
+    </div>
+    <p id="ab-now" class="status" role="status"></p>
+    <div id="ab-ask" class="hidden" role="group" aria-labelledby="ab-title">
+      <div class="row">
+        <button data-pick="A" aria-pressed="false">A</button>
+        <button data-pick="B" aria-pressed="false">B</button>
+        <button data-pick="same" aria-pressed="false">No difference</button>
+      </div>
+    </div>
+    <p id="ab-said" class="status" role="status"></p>
+    <button id="save-ab" class="hidden">Save the answer as a file</button>
+  </section>
+
+  <section aria-labelledby="out-title">
+    <h2 id="out-title">Sound channels</h2>
+    <p id="channels" class="status"></p>
+  </section>
+</main>
+<script src="lib/athena-core.js"></script>
+<script type="module" src="vest/vest-check.js"></script>
+</body>
+</html>

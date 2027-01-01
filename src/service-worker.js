@@ -1,10 +1,12 @@
 // Aetheria Coherence Lab — Service Worker
 // Cache-first for modules/assets, network-first for HTML
-const CACHE_NAME = 'aetheria-v35';
+const CACHE_NAME = 'aetheria-v36';
 
 const APP_SHELL = [
   './',
   './index.html',
+  './vest-check.html',
+  './links.html',
   './main.js',
   './manifest.webmanifest',
   './lib/athena-core.js',
@@ -65,6 +67,15 @@ const APP_SHELL = [
   './delivery/heartbeat-signature.js',
   './delivery/delivery-coordinator.js',
   './delivery/voice.js',
+  './delivery/vest-voice.js',
+  // vest
+  './vest/pitch.js',
+  './vest/vest-loop.js',
+  './vest/vest-controller.js',
+  './vest/echo-check.js',
+  './vest/in-step.js',
+  './vest/head-pulse.js',
+  './vest/vest-check.js',
   // recording (code modules only — session data stays transient)
   './recording/session-recorder.js',
   './recording/session-report.js',
@@ -80,13 +91,15 @@ const APP_SHELL = [
   './viz/signal-panel.js',
   './viz/plot-base.js',
   './viz/interval-lab.js',
+  './viz/vest-panel.js',
 ];
 
 // --- Install: pre-cache the app shell ---
+// 'reload' goes past the browser's own copies: an old file is never stored under a new name.
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
+      .then((cache) => cache.addAll(APP_SHELL.map((url) => new Request(url, { cache: 'reload' }))))
       .then(() => self.skipWaiting())
   );
 });

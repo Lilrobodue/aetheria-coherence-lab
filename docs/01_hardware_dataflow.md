@@ -45,101 +45,66 @@ Define the physical sensor stack, data ingestion pipeline, and synchronization l
   - `volume`
 - **Headphone requirement:** Binaural delivery requires stereo headphones. The system must verify stereo audio routing at startup and refuse to enter BASELINE if mono is detected.
 
-### 1.4 Haptic Output Channel — Woojer Strap 3
-- **Role:** Somatic stimulus delivery — delivers each Aetheria frequency as a tactile vibration tuned to the same target frequency as the audio
-- **Hardware:** **Woojer Strap 3** (purchased) — wearable torso haptic strap with proprietary Osci polymeric transducer
-- **Location:** Worn across the upper chest / sternum area, sitting just above or in alignment with the Polar H10 chest strap. Single-strap form factor, adjustable fit.
+### 1.4 Haptic Output Channel: Woojer Vest 4
+- **Role:** the part of the session that is felt. The vest plays a voice of its own, lower than the tones in the ears.
+- **Hardware:** Woojer Vest 4. Six transducers: left and right on the chest, the back and the hips. Rated **1 to 250 Hz**, not the 800 Hz of the older Strap 3. Volume (for the headphones) and Sensation (for the vibration) have their own buttons. *(maker's manual)*
+- **A Strap 3 still works.** It plugs in with a splitter as before, and the vest control plays on it too. It has one transducer, so there is no left and right.
+- **Worn:** the Polar H10 goes on the skin, under the vest, with its pads wet.
 
-- **Why the Woojer Strap 3 is the right choice:**
-  - **Frequency response: ~1 Hz to 800 Hz** — vastly wider than DIY exciter alternatives. The sub-audio low end means the deepest GUT-regime sub-octaves can be delivered as pure tactile sensation, reaching body-resonance frequencies that no audio driver can produce.
-  - **Centered delivery** — sits at the body's midline alongside the H10, honoring the field metaphor at the core of the Unified Lewis Framework
-  - **Cardiac co-location** — the strap and the H10 occupy the same anatomical region; the heartbeat-style end-signature is delivered *to the heart by a device that knows the heart's actual rhythm*
-  - **Engineered consumer product** — safety limiting, amplitude control, rechargeable battery (~6 hours), Bluetooth and 3.5mm inputs all built in. No assembly required.
-  - **No hardware conflicts** — does not interfere with the Muse S Athena's behind-ear sensors, the headphones, or the H10 itself
-  - **Single onboarding step** — adds one wearable to the setup the user is already preparing
+**What it plays** (the Vest control: Off, Tone, Flow, Hug)
 
-- **Specs (Woojer Strap 3):**
-  - Transducer: Osci polymeric haptic actuator
-  - Frequency range: ~1 Hz – 800 Hz
-  - Inputs: Bluetooth 5.0, 3.5mm wired
-  - Battery: ~6 hours playtime, USB-C charging
-  - Built-in amplifier and intensity control
-  - Form factor: adjustable torso strap
+| | What is felt | What sets it |
+|---|---|---|
+| Off | What the headphones get, as before the vest control existed | The tones |
+| Tone | The tone, octaves lower, as a steady hum that breathes very slightly | The tone that plays, or the last one |
+| Flow | A swell that rises, crests and sinks. Someone who chose so in the Vest check also feels a gentle sway from side to side around the crest | A breathing pace that starts near the pace of the heart's wave and slows to 6 a minute. If that wave is clear and slower than the vest, the vest follows it, down to 3. Without the strap it stays at a gentle 10 |
+| Hug | A slow lub-dub over a faint hum | The heart rate measured while the vest is silent: about a fifth slower, at most 65 a minute |
 
-- **Signal generation:** The haptic stream is generated from the same target frequency as the audio. Because the Woojer reaches down to ~1 Hz, octave-shifting is rarely needed for the lower Aetheria frequencies — the GUT-regime tones (174, 285, 396 Hz) can play at their native frequency. For the highest HEAD-regime frequencies (852, 963 Hz) that exceed the Woojer's upper limit, the haptic channel plays the **sub-octave** (frequency / 2) that lands in range while preserving the digital root. Example: a 963 Hz HEAD tone delivers 963 Hz to the ears via binaural and 481.5 Hz to the strap.
+**Body pitch.** A tone reaches the body whole octaves lower, between 45 and 90 Hz (528 → 66, 963 → 60.2, 174 → 87). Flow moves through a fifth and rises to 99 Hz at most. Reasons:
+- it is felt deep in the chest;
+- it lies above the strap's own listening band, which ends at 40 Hz;
+- it keeps away from 104 to 151 Hz, where a strap that samples 130 times a second can take a hum for heartbeats;
+- it is never exactly 64 Hz, because the headband's light sensor samples 64 times a second.
 
-- **Transport:** **Wired 3.5mm** via a powered passive splitter with independent per-output volume controls (purchased, arriving Tuesday). The Woojer and the headphones share the host's single stereo audio output through the splitter. Bluetooth is *not* used for the Woojer in this configuration — see §1.5 for the full audio routing topology and rationale.
-- **Required event stream:** Must publish to LSL with the same metadata as the audio stream, plus:
-  - `haptic_frequency_hz` (may differ from audio target if octave-shifted)
-  - `haptic_amplitude` (separately controllable from audio volume)
-  - `transducer_id` ("woojer_strap_3")
-- **Safety:** Woojer's built-in amplitude limiting handles hardware safety; software adds an additional ceiling specific to the Aetheria frequency library. Haptic delivery is opt-in per session — some users may want audio-only initially.
+**Strength.** All that the vest voice plays peaks at 0.08, and the tones (0.17) play 2 dB softer while the vest is on, so the limiter never bends the sound. The closing heartbeat is then as strong as the vest, not as the tone. The app never turns it up to be felt more. That is what Sensation is for: set Volume for the ears first, then Sensation for the feeling, and start low.
 
-- **Calibration step (one-time, per user):** During first session setup, run a brief amplitude sweep through 3-4 representative frequencies and let the user set their preferred intensity. Store as part of the user profile.
+**What it cannot do.** With two channels the vest can swell, brighten, sink and sway. It cannot move a feeling up or down the body. The ring on the screen is Aetheria's picture of the heart's field, not a measurement.
 
-- **v2 expansion path (not built in v1):** A second Woojer or pair of palm pucks held in the user's lap. This adds center + extremities, heart + hands. Defer until v1 sternum delivery is validated.
+**Who should not use it.** The vest holds strong magnets: not with a pacemaker, a defibrillator or any other implanted or attached medical device. The card before the first use lists who should ask a doctor first.
+
+**Required event stream** (`Aetheria_Haptic`): the metadata of the audio stream, plus `haptic_frequency_hz` (the body pitch) and `transducer_id` ("woojer_vest_4" while the vest control is on, "woojer_strap_3" while it is Off). Once a second, `Aetheria_Vest` says what the vest does, why, and when each thump was played.
 
 ### 1.5 Audio Routing Topology
 
-The two sensors stream over Bluetooth Low Energy (data only — no audio profile involved). The two delivery devices (headphones and Woojer Strap 3) share the host's single stereo 3.5mm output through a powered passive splitter with independent per-output volume controls. Bluetooth and the 3.5mm jack are completely independent hardware paths on any modern host, so there is zero protocol conflict.
+The sensors stream over Bluetooth Low Energy. The sound goes by cable: from the phone or PC into the vest's **3.5 mm input**, and the headphones plug **into the vest**. No splitter.
 
 ```
-                    ┌────────────────┐
-                    │   Phone or     │
-                    │  Olares One    │
-                    └───┬────────┬───┘
-                        │        │
-              ┌─────────┴──┐  ┌──┴──────────┐
-              │  Bluetooth │  │  3.5mm out  │
-              │   (BLE)    │  │  (stereo)   │
-              └──┬──────┬──┘  └──────┬──────┘
-                 │      │            │
-                 ▼      ▼            ▼
-              ┌────┐ ┌─────┐  ┌────────────┐
-              │H10 │ │Muse │  │  Powered   │
-              │    │ │Athena│  │  splitter  │
-              │BLE │ │ BLE │  │  (per-out  │
-              │data│ │data │  │   volume)  │
-              └────┘ └─────┘  └─┬────────┬─┘
-                                │        │
-                                ▼        ▼
-                         ┌──────────┐ ┌──────────┐
-                         │Headphones│ │  Woojer  │
-                         │ (stereo) │ │ Strap 3  │
-                         │ binaural │ │  3.5mm   │
-                         │   beat   │ │   wired  │
-                         └──────────┘ └──────────┘
+              ┌──────────────────────┐
+              │     Phone or PC      │
+              └──┬────────────────┬──┘
+       Bluetooth │                │ 3.5 mm out (stereo)
+       (BLE data)│                │
+          ┌──────┴─────┐          ▼
+          ▼            ▼     ┌──────────────────┐
+       ┌─────┐   ┌────────┐  │  Woojer Vest 4   │
+       │ H10 │   │  Muse  │  │  3.5 mm in       │
+       └─────┘   │ Athena │  │  headphones out ─┼──▶ Headphones (stereo)
+                 └────────┘  └──────────────────┘
 ```
 
-**Why wired 3.5mm instead of Bluetooth audio for the Woojer:**
+- **Wired, not Bluetooth.** Bluetooth sound comes late, by a different amount on every device, and its codecs are not made for very low pitches. The app writes down when each thump was played, and needs to be right about it. The cable also leaves Bluetooth to the two sensors.
+- **Charging:** only with the vest's own charger, in the **rear** port. The front USB-C port is for sound and must not be used to charge. *(maker's manual)*
+- **Left and right** reach the headphones and the vest alike. Each ear gets one steady carrier, and the distance between them is the tone. The vest voice is the same on both sides, apart from Flow's sway around the crest, for someone who chose it.
+- **While the vest control is on**, the two carriers sit at 300 Hz instead of 200, above what the vest plays. So the body feels the vest voice and not a lopsided 200 Hz hum. The distance between the ears is unchanged.
+- **More than two channels?** The Vest check page shows how many channels the sound output reports. If it is ever more than 2, front and back could be played apart.
 
-1. **Zero latency.** Wired analog audio leaves the host's DAC and arrives at the transducer at the speed of electricity. Bluetooth audio (A2DP) introduces variable latency from 40 ms to 200+ ms depending on codec and device. For the **heartbeat end-signature**, where the *LUB-dub* timing carries the meaning of the closing, Bluetooth latency could mush the rhythm or make it feel wrong. Wired guarantees the heartbeat lands in the chest exactly when the system fires it.
+### 1.6 Does the strap hear the vest?
 
-2. **No codec compression.** Bluetooth audio compresses the signal through SBC, AAC, or aptX codecs depending on the device pair. None of these codecs are designed for sub-audio frequencies (the GUT-regime range), and they may introduce artifacts or roll off the lowest frequencies entirely. Wired analog passes the full 1 Hz – 800 Hz Woojer range cleanly.
-
-3. **No pairing conflicts.** The host's Bluetooth stack is dedicated to the two BLE sensors. Adding a third BT audio device would create another connection slot to manage, another potential point of failure during a session, and could compete for radio bandwidth with the sensor data streams.
-
-4. **Reliability.** Wired connections don't drop. The Woojer can't unpair itself mid-session. The audio path is as reliable as the cable.
-
-**Stereo channel routing — the binaural-haptic separation trick:**
-
-Because the splitter is passive, both outputs receive the *same* stereo signal. Independent volume control happens at the splitter knobs, not in software. This works elegantly because:
-
-- **Left channel** carries the left binaural carrier (e.g., 200 Hz)
-- **Right channel** carries the right binaural carrier (e.g., 200 Hz + target frequency)
-- **Headphones** receive both channels and the brain reconstructs the binaural beat at the target frequency
-- **Woojer** receives both channels, sums them as a single transducer signal, and delivers the resulting tactile sensation — which contains the same target frequency information through the beat envelope
-
-The math works out for free. The Web Audio API generates the two binaural carriers as independent oscillators on left/right channels, and the rest happens through physics.
-
-**For octave-shifted haptic frequencies** (when the audio target exceeds the Woojer's 800 Hz upper range), the system has two implementation options:
-- **Option A (v1):** Generate a separate sub-octave sine wave on the same stereo channels, mixed into the binaural carriers at low amplitude. The headphones hear it as a subtle bass undertone, the Woojer feels it as the dominant tactile signal.
-- **Option B (v2 if needed):** Upgrade the host audio path to a USB DAC with multiple stereo outputs, allowing fully independent signal generation for headphones vs. Woojer.
-
-Option A is sufficient for v1 and adds zero hardware. Defer Option B until real session data shows it's needed.
-
-**Per-output volume balance:**
-The splitter's independent volume controls let the user dial in headphones and Woojer separately. The optimal intensity for each is almost always different — headphones at comfortable listening level, Woojer at "felt clearly but not overwhelming." The one-time calibration step in §1.4 is performed *with the splitter knobs in their final positions*, so the software amplitude limits account for the actual delivered signal.
+The vest shakes the chest the strap listens on. A thump counted as a heartbeat would change the heart rate, HEART and GUT. So:
+- the heart rate that sets Hug's beat is only read while the vest is silent;
+- while Hug beats, two echo checks run all the time (do beats keep coming at the same moment after a thump, and do odd beats follow thumps);
+- after an alarm, HEART and GUT are not read while Hug beats, until a check finds nothing. After a second alarm Hug no longer follows the heart;
+- **Vest check** (`vest-check.html`, linked in the vest's panel) tests it for one person, one strap and one strength: two minutes quiet, Hug, quiet, Flow, then an answer with its numbers and a file.
 
 ---
 

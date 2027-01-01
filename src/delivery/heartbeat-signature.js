@@ -44,7 +44,12 @@ export function piTimedCycles(baseInterval = 1.0) {
 }
 
 /** How long the whole signature takes, in seconds. */
-export const heartbeatSeconds = () => piTimedCycles().reduce((s, c) => s + c.interval, 0) + 0.5;
+export const heartbeatSeconds = (bpm = 60) => piTimedCycles(60 / bpm).reduce((s, c) => s + c.interval, 0) + 0.5;
+
+/** The vest's own lub-dub, in seconds: longer and fully round. `soft` is the dub's share of the strength. */
+export const ROUND = { lub: 0.25, dub: 0.18, gap: 0.3, soft: 0.6 };
+/** The dub is a little lower than the lub, but never under 45 Hz. */
+export const dubPitch = (hz) => Math.max(45, hz * 0.8);
 
 /**
  * Play the heartbeat end-signature through the Woojer.
@@ -58,16 +63,19 @@ export const heartbeatSeconds = () => piTimedCycles().reduce((s, c) => s + c.int
  * @param {number} [strength=1.0] - 1.0 is as strong as the tone. Never more
  *   than 3 dB over it, whatever is asked.
  * @param {number} [leadSec=0] - wait this long first, on the audio clock.
+ * @param {object} [how]
+ * @param {number} [how.bpm=60] - the pace it starts from.
+ * @param {boolean} [how.round=false] - the vest's own rounder pulses.
  * @returns {Promise<void>}
  */
-export async function playHeartbeatSignature(ctx, destination, baseFreqHz = 64, strength = 1.0, leadSec = 0) {
+export async function playHeartbeatSignature(ctx, destination, baseFreqHz = 64, strength = 1.0, leadSec = 0, { bpm = 60, round = false } = {}) {
   if (ctx.state === 'suspended') await ctx.resume();
 
-  const piCycles = piTimedCycles(1.0);
+  const piCycles = piTimedCycles(60 / bpm);
   const cycles = piCycles.map(c => ({
-    lubDuration: 0.14,  // fixed — physiological LUB-dub fingerprint
-    dubDuration: 0.10,
-    dubDelay:    0.20,
+    lubDuration: round ? ROUND.lub : 0.14,  // fixed — physiological LUB-dub fingerprint
+    dubDuration: round ? ROUND.dub : 0.10,
+    dubDelay:    round ? ROUND.gap : 0.20,
     interval:    c.interval,
     amplitude:   c.amplitude,
   }));
@@ -77,10 +85,10 @@ export async function playHeartbeatSignature(ctx, destination, baseFreqHz = 64, 
   for (const cycle of cycles) {
     const scaledAmp = cycle.amplitude * strength;
     // LUB — stronger systolic pulse
-    _pulse(ctx, destination, t, cycle.lubDuration, baseFreqHz, scaledAmp);
+    _pulse(ctx, destination, t, cycle.lubDuration, baseFreqHz, scaledAmp, round);
 
     // dub — softer diastolic pulse
-    _pulse(ctx, destination, t + cycle.dubDelay, cycle.dubDuration, baseFreqHz * 0.8, scaledAmp * 0.6);
+    _pulse(ctx, destination, t + cycle.dubDelay, cycle.dubDuration, round ? dubPitch(baseFreqHz) : baseFreqHz * 0.8, scaledAmp * 0.6, round);
 
     t += cycle.interval;
   }
@@ -91,7 +99,7 @@ export async function playHeartbeatSignature(ctx, destination, baseFreqHz = 64, 
 }
 
 /** Create a single haptic pulse. */
-function _pulse(ctx, destination, startTime, duration, freqHz, amplitude) {
+function _pulse(ctx, destination, startTime, duration, freqHz, amplitude, round) {
   const osc = ctx.createOscillator();
   osc.type = 'sine';
   osc.frequency.value = freqHz;
@@ -103,11 +111,11 @@ function _pulse(ctx, destination, startTime, duration, freqHz, amplitude) {
   // sustained drive into the Woojer's voice coil; the 20% cosine tapers
   // on each end have zero slope at the endpoints so there are no sharp
   // corners to produce click harmonics. Strength of the original +
-  // smoothness of the pi envelope.
+  // smoothness of the pi envelope. A round pulse has no hold: up half the time, down the other half.
   const N = 128;
   const curve = new Float32Array(N);
-  const riseFrac = 0.2;
-  const fallFrac = 0.2;
+  const riseFrac = round ? 0.5 : 0.2;
+  const fallFrac = riseFrac;
   for (let i = 0; i < N; i++) {
     const t = i / (N - 1);
     let g;

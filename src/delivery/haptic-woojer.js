@@ -1,5 +1,6 @@
 // delivery/haptic-woojer.js
-// Woojer Strap 3 haptic driver.
+// Woojer haptic driver: the undertone for the Strap 3, or for the Vest 4 with the vest control on Off.
+// With the vest control on, the vest voice (vest-voice.js) plays for the body and this stays silent.
 //
 // The Woojer receives the same stereo signal as the headphones through
 // the passive splitter. For frequencies within Woojer range (1-800 Hz),
@@ -19,6 +20,7 @@ export class WoojerDriver {
     this._subAmplitude = 0.15; // the undertone, as a share of the tone
     this._currentFreq = null;
     this._active = false;
+    this._muted = false;
   }
 
   get active() { return this._active; }
@@ -43,12 +45,17 @@ export class WoojerDriver {
     // If the haptic freq matches the binaural target, the Woojer already
     // receives it through the passive splitter — no extra oscillator needed.
     // Only add a sub-octave oscillator when we've octave-shifted.
-    if (hapticFreq !== freqHz) {
-      this._sub = new Voice(this.ctx, hapticFreq, this._dest);
-      this._sub.fadeTo(this._subAmplitude * TONE_LEVEL, fadeSec);
-    }
+    this._shifted = hapticFreq !== freqHz;
     this._currentFreq = hapticFreq;
     this._active = true;
+    this._startSub(fadeSec);
+  }
+
+  /** The vest plays for the body instead: the undertone fades out, and comes back with the vest off. */
+  mute(muted, fadeSec = 3) {
+    if (muted === this._muted) return;
+    this._muted = muted;
+    if (muted) this._endSub(fadeSec); else this._startSub(fadeSec);
   }
 
   /** Stop the sub-octave oscillator. */
@@ -56,6 +63,12 @@ export class WoojerDriver {
     this._endSub(fadeSec);
     this._active = false;
     this._currentFreq = null;
+  }
+
+  _startSub(fadeSec) {
+    if (this._muted || !this._active || !this._shifted) return;
+    this._sub = new Voice(this.ctx, this._currentFreq, this._dest);
+    this._sub.fadeTo(this._subAmplitude * TONE_LEVEL, fadeSec);
   }
 
   _endSub(fadeSec) {
