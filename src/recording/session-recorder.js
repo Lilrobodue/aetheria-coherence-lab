@@ -44,6 +44,7 @@ export class SessionRecorder {
       // the end of the baseline and chance was not taken off. Never average or graph the two together.
       scoreVersion: SCORE_VERSION,
       endReason: null,
+      lengthRange: null, // the range that set how long the session is. null: none did. Absent in older files.
       holds: [],
       sensors: [],
       baseline: null,
@@ -197,6 +198,7 @@ export class SessionRecorder {
         this._streams.state.push(rec);
       }
       if (p.type === 'hold' && p.reason) this._metadata.holds.push({ t: this._relTime(p.timestamp), reason: p.reason });
+      if (p.type === 'length') this._metadata.lengthRange = p.range;
       if (p.type === 'session_complete') this._metadata.endReason = p.reason;
       if (p.type === 'phase') {
         this._currentPhase = p.phase;

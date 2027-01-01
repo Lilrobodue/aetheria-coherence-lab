@@ -1,6 +1,6 @@
 // Aetheria Coherence Lab — Service Worker
 // Cache-first for modules/assets, network-first for HTML
-const CACHE_NAME = 'aetheria-v34';
+const CACHE_NAME = 'aetheria-v35';
 
 const APP_SHELL = [
   './',

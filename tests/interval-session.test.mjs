@@ -39,7 +39,7 @@ function test(name, fn) {
 // ---------- synthetic session: GUT seed cascade over ~45 minutes ----------
 function makeSession() {
   const startTime = '2026-05-01T10:00:00.000Z';
-  const endTime = '2026-05-01T10:45:00.000Z'; // 45 min → optimal for GUT
+  const endTime = '2026-05-01T10:45:00.000Z'; // 45 min: within GUT 20-45
   return {
     metadata: { sessionId: 's1', userId: 'u1', startTime, endTime, softwareVersion: '1.0.0' },
     streams: {
@@ -102,8 +102,30 @@ test('analyzeSession scores cascade + library and evaluates duration', () => {
   assert.ok(a.library.summary.score > 0, 'library score > 0');
   assert.equal(a.durationMinutes, 45);
   assert.equal(a.regime, 'GUT');
-  assert.equal(a.duration.status, 'optimal');  // 45 min within GUT 40-60
+  assert.equal(a.duration.status, 'optimal');  // 45 min within GUT 20-45
   assert.equal(a.duration.met, true);
+});
+
+test('the length is compared with the range that set it, not with the range most tones were in', () => {
+  const s = makeSession();
+  s.metadata.lengthRange = 'HEAD';
+  const a = analyzeSession(s, IA, frequencies), block = buildIntervalExport(a);
+  assert.equal(a.regime, 'GUT');
+  assert.equal(block.duration.regime, 'HEAD');
+  assert.match(block.duration.label, /10-20 min/);
+});
+
+test('no range set the length: nothing to compare it with, also without a single tone', () => {
+  for (const prescription of [makeSession().streams.prescription, []]) {
+    const s = makeSession();
+    s.metadata.lengthRange = null;
+    s.streams.prescription = prescription;
+    s.intervalAnalysis = buildIntervalExport(analyzeSession(s, IA, frequencies));
+    const { actualMinutes, regime, status, met, protocol, label } = s.intervalAnalysis.duration;
+    assert.deepEqual([actualMinutes, regime, status, met, protocol], [45, null, null, null, null]);
+    assert.doesNotMatch(label, /HEAD|HEART|GUT|usual/);
+    assert.equal(buildTaggerExport(s).summary.duration_protocol_met, null);
+  }
 });
 
 // ---------- cumulativeCascadeCoherence ----------

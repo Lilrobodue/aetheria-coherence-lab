@@ -6,7 +6,7 @@
 // Sections:
 //   1. Source tabs        — Session Cascade vs full 27-Frequency Library
 //   2. Summary            — coherence score, classification, 3-6-9 gauge,
-//                           counts, dominant regime, duration-vs-protocol
+//                           counts, dominant regime, session length
 //   3. Number line        — "primes are the mountains, 3-6-9 is the river"
 //   4. Score breakdown    — points contributed by each scoring category
 //   5. Interval table     — every pairwise gap/ratio/match
@@ -173,19 +173,16 @@ export class IntervalLab {
     let durationHtml = '';
     if (source === 'cascade') {
       const d = full.duration;
-      const statusColor = d.status === 'optimal' ? 'var(--success)'
-        : d.status === 'extended' ? 'var(--head-color)' : 'var(--warning)';
-      const icon = d.met ? '✅' : '⚠️';
       durationHtml = `
         <div class="il-card" style="flex:1 1 100%;">
-          <div class="il-card-label">Duration vs Protocol</div>
+          <div class="il-card-label">Session Length</div>
           <div style="font-size:13px;color:var(--text-primary);">
-            ${full.durationMinutes.toFixed(1)} min · ${full.regime} regime
-            <span style="color:${statusColor};"> — ${icon} ${d.label}</span>
+            ${full.durationMinutes.toFixed(1)} min${d.protocol ? ` · ${full.lengthRange} regime` : ''}
+            <span style="color:${d.status === 'optimal' ? 'var(--success)' : 'var(--text-secondary)'};"> — ${d.label}</span>
           </div>
-          <div style="font-size:10px;color:var(--text-dim);margin-top:2px;">
-            ${full.regime}: ${d.protocol.min}–${d.protocol.max} min (optimal ${d.protocol.optimal}) · ${d.protocol.label}
-          </div>
+          ${d.protocol ? `<div style="font-size:10px;color:var(--text-dim);margin-top:2px;">
+            ${full.lengthRange}: ${d.protocol.min}–${d.protocol.max} min (usual ${d.protocol.optimal}) · ${d.protocol.label}
+          </div>` : ''}
         </div>`;
     }
 

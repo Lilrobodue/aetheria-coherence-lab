@@ -63,7 +63,21 @@ test('recommendDuration resolves walk display names', () => {
   assert.equal(IA.recommendDuration('HEAD').optimal, IA.DURATION_PROTOCOL.HEAD.optimal);
 });
 
-test('evaluateDuration flags short and optimal GUT sessions', () => {
+test('lengths in minutes: HEAD 10/15/20, HEART 15/20/30, GUT 20/30/45, and no reason about tissue', () => {
+  const P = IA.DURATION_PROTOCOL, of = (r) => [P[r].min, P[r].optimal, P[r].max];
+  assert.deepEqual([of('HEAD'), of('HEART'), of('GUT')], [[10, 15, 20], [15, 20, 30], [20, 30, 45]]);
+  for (const p of Object.values(P)) assert.doesNotMatch(p.label, /tissue|dens|monastery/i);
+});
+
+test('no length is called a fault, and each says the usual range', () => {
+  for (const min of [5, 30, 200]) {
+    const { label } = IA.evaluateDuration('GUT', min);
+    assert.match(label, /usual range \(20-45 min\)/);
+    assert.doesNotMatch(label, /minimum|recommended|below|beyond/i);
+  }
+});
+
+test('evaluateDuration tells short, usual and long GUT sessions apart', () => {
   assert.equal(IA.evaluateDuration('GUT', 15).met, false);
   assert.equal(IA.evaluateDuration('GUT', 45).status, 'optimal');
   assert.equal(IA.evaluateDuration('GUT', 200).status, 'extended');

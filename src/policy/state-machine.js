@@ -110,6 +110,9 @@ export class PolicyEngine {
     this._regimeCoherenceCountInState = 0;
     this._targetRegimeFreqs = new Set(); // frequency_hz values played while in this regime
     this._regimeHistory = [];         // [{regime, attempts, peaks, escalated:boolean, at:t}]
+    // The range that sets how long the session is. null: none of them. undefined: not settled yet.
+    this._lengthRange = undefined;
+    this._lengthLate = 0;             // seconds its first tone came after its least length
     // Last enriched reason block — attached to the next ASSESS→PRESCRIBE transition.
     this._lastSelectionLog = null;
 
@@ -432,16 +435,17 @@ export class PolicyEngine {
   /** Why no tone is needed: a line for the screen, and the reason if the session ends like this. */
   _steadyWords() {
     const last = this._looks[this._looks.length - 1];
+    const done = 'Holding without a tone';
     if (this._override === CLASSIFICATIONS.REGULATED_ACTIVE) {
-      return { line: 'Holding, no tone, as you chose.', end: 'Fifteen minutes done, held as you chose' };
+      return { line: 'Holding, no tone, as you chose.', end: `${done}, as you chose` };
     }
     if (this._without) {
       // Only some of the body is measured now, so say no more than that.
-      return { line: 'What is measured now needs no tone. Holding.', end: 'Fifteen minutes done' };
+      return { line: 'What is measured now needs no tone. Holding.', end: done };
     }
     if (this._classification === CLASSIFICATIONS.MIXED) {
       return this._lastLook
-        ? { line: 'Every part was high at the last look. Holding, no tone needed.', end: 'Fifteen minutes done' }
+        ? { line: 'Every part was high at the last look. Holding, no tone needed.', end: done }
         : { line: 'Every part was already high at your start. Holding, no tone needed.', end: 'Every part was already high at the start' };
     }
     if (this._looks.every(isCalm)) {
@@ -451,7 +455,7 @@ export class PolicyEngine {
       };
     }
     if (isCalm(last)) return { line: 'You are steady now. Holding, no tone needed.', end: 'Steady on your own by the end' };
-    return { line: 'Holding for now, no tone.', end: 'Fifteen minutes done' };
+    return { line: 'Holding for now, no tone.', end: done };
   }
 
   /**
@@ -828,9 +832,9 @@ export class PolicyEngine {
         at: this.sessionDuration,
       });
       if (!escalation) {
-        // Exhausted with no viable next step. A session is at least 15 minutes, so before that the
-        // lowest other part takes over; after that, enter CLOSING directly.
-        if (this.sessionDuration < this._earliestClose()) {
+        // Exhausted with no viable next step. Before the least length of this session the lowest
+        // other part takes over; after that, enter CLOSING directly.
+        if (!this._minDoseElapsed()) {
           const others = this._measuredParts(V).filter((r) => r !== fromRegime);
           const next = others.sort((a, b) => V[a.toLowerCase()] - V[b.toLowerCase()])[0] || fromRegime;
           this._switchTargetRegime(next);
@@ -914,6 +918,7 @@ export class PolicyEngine {
 
   /** No tone needed: fade out whatever plays and say so. */
   _restQuietly(V) {
+    this._settleLength(null);
     // Someone who was high and has dropped is looked at now, not up to five minutes later.
     const then = this._lastLook ?? this._baselineStats;
     const dropped = this._measuredParts(V).some((r) => then?.[r]?.mean > 0.7 && V[r.toLowerCase()] < 0.5);
@@ -950,7 +955,21 @@ export class PolicyEngine {
     this._transition('PRESCRIBE', reasonObj);
   }
 
+  /**
+   * The range of the first tone sets how long the session is, once: a later change of range does not
+   * move the end. No range sets it when the start needed no tone. When the sensors were quiet for so
+   * long that the first tone comes after the least length, the end moves along by as much, or the
+   * tone would be cut off after a moment.
+   */
+  _settleLength(range) {
+    if (this._lengthRange !== undefined) return;
+    this._lengthRange = range;
+    this._lengthLate = Math.max(0, this.sessionDuration - (this.config.regime_protocol_sec?.[range]?.min ?? Infinity));
+    this.bus.publish('Aetheria_State', { type: 'length', range });
+  }
+
   _switchTargetRegime(newRegime) {
+    this._settleLength(newRegime);
     if (this._targetRegime && this._targetRegime !== newRegime) {
       // Close out the prior regime in the history if not already.
       const last = this._regimeHistory[this._regimeHistory.length - 1];
@@ -1199,9 +1218,8 @@ export class PolicyEngine {
       if (this._tcsMaxInState > this._sessionMaxTcs) {
         this._sessionMaxTcs = this._tcsMaxInState;
       }
-      // Minimum-dose floor (multi-app update): the convergence closers —
-      // including the sustaining-mode bypass inside them — may not end the
-      // session before the target regime's protocol minimum has elapsed.
+      // The convergence closers — including the sustaining-mode bypass inside
+      // them — may not end the session before its least length.
       // Bookkeeping above still runs so the close evaluates correctly once the
       // floor is met.
       if (this._minDoseElapsed()) {
@@ -1235,12 +1253,12 @@ export class PolicyEngine {
       this._hugPeakLostSince = performance.now() / 1000;
     }
 
-    // End hug after minimum floor + peak lost for grace period, or after three minutes.
+    // End hug after minimum floor + peak lost for grace period, or after three minutes, or at the most of this range.
     const peakLostDuration = this._hugPeakLostSince
       ? (performance.now() / 1000 - this._hugPeakLostSince)
       : 0;
 
-    if ((duration >= minHug && peakLostDuration >= graceSec) || duration >= maxHug) {
+    if ((duration >= minHug && peakLostDuration >= graceSec) || duration >= maxHug || this.sessionDuration >= this._regimeProtocol().max - 10) {
       // Play the heartbeat end-signature
       this.bus.publish('Aetheria_Prescription', { action: 'heartbeat' });
       this._transition('COMPLETE', `Hug complete. Peak TCS: ${this._hugPeakTcs.toFixed(0)}, held for ${duration.toFixed(0)}s`);
@@ -1371,55 +1389,46 @@ export class PolicyEngine {
     return true;
   }
 
-  // Duration protocol for the active target regime (multi-app update spec).
-  // Returns { min, optimal } in seconds, mirroring DURATION_PROTOCOL: the body
-  // needs a minimum therapeutic dose before any automatic close, and a
-  // non-converging session runs to the regime's optimal before the cap fires.
-  // Falls back to flat session_min/max when no target regime is set.
+  // How long this session is: { min, optimal, max } in seconds, the least, usual
+  // and most of its range in DURATION_PROTOCOL (GUT stays within the 30 minute
+  // cap). A choice of length, not a measured need. Falls back to flat
+  // session_min/max when no range sets it.
   _regimeProtocol() {
     const tbl = this.config.regime_protocol_sec || {};
-    const def = {
-      min: this.config.session_min_duration_sec ?? 900,
-      optimal: this.config.session_max_duration_sec ?? 1800,
-    };
-    const r = this._targetRegime;
-    if (r && tbl[r]) {
-      return { min: tbl[r].min ?? def.min, optimal: tbl[r].optimal ?? def.optimal };
-    }
-    return def;
+    const most = this.config.session_max_duration_sec ?? 1800;
+    const def = { min: this.config.session_min_duration_sec ?? 900, optimal: most, max: most };
+    const r = this._lengthRange === undefined ? this._targetRegime : this._lengthRange;
+    return r && tbl[r] ? { range: r, ...def, ...tbl[r] } : def;
   }
 
-  // Minimum-dose floor: has the session run at least the target regime's
-  // protocol minimum? No automatic close (goal, sustained-peak, unified,
-  // stagnation, cap) may fire before this is true.
+  // Has the session run its least length? No close on what was reached (goal,
+  // sustained-peak, unified, stagnation, exhausted), and none because no tone is
+  // needed, may fire before this is true.
   _minDoseElapsed() {
     return this.sessionDuration >= this._regimeProtocol().min;
   }
 
-  /** No session ends by itself before this. */
-  _earliestClose() { return this.config.session_min_duration_sec ?? 900; }
+  /** Without a signal a session may end from here: 15 minutes, or 10 when its range is HEAD. */
+  _earliestClose() { return Math.min(this.config.session_min_duration_sec ?? 900, this._regimeProtocol().min); }
 
   _checkTermination(V) {
-    // Minimum-dose floor (multi-app update): the time cap and goal-reached
-    // closers are gated behind the target regime's protocol. A non-converging
-    // session now runs to the regime OPTIMAL (e.g. HEART 30 min) instead of a
-    // flat 15-min net that cut HEART/GUT sessions short of their minimum dose.
-    const proto = this._regimeProtocol();
-    const maxDuration = proto.optimal;
+    // A non-converging session runs to the usual length of its range.
+    const { range, optimal, max } = this._regimeProtocol();
     const goalTcs = this.config.goal_tcs_threshold || 80;
     const goalSustain = this.config.goal_sustain_duration_sec || 60;
 
-    // Cap: the non-converging "proper dose reached" endpoint (regime optimal).
-    // The closing hug can take three minutes and the last heartbeats eight seconds. They belong to
-    // the same dose, so closing starts early enough for the whole session to end on time.
-    if (this.sessionDuration >= maxDuration - (this.config.hug_max_duration_sec ?? 180) - 10) {
-      console.warn(`[policy] duration cap fired at ${maxDuration}s (${this._targetRegime || 'no-regime'} protocol optimal) — session did not converge; closing at full dose.`);
-      this._enterClosing(`Protocol optimal reached (${this._targetRegime || 'session'} ${maxDuration}s) — full dose delivered`);
+    // The closing hug takes 45 seconds to three minutes, and the last heartbeats eight seconds. They
+    // belong to the session: closing starts so that a short hug ends at the usual length, and so that
+    // a long one still fits in the 30 minutes.
+    const hug = this.config.hug_min_duration_sec ?? 45, longHug = this.config.hug_max_duration_sec ?? 180;
+    const cap = this.config.session_max_duration_sec ?? 1800;
+    if (this.sessionDuration >= Math.min(optimal + this._lengthLate - hug, max - 10 - hug, cap - 10 - longHug)) {
+      const minutes = Math.round(optimal / 60);
+      this._enterClosing(`Time to close: ${range ? `the usual length for ${range} is ${minutes} minutes${this._lengthLate ? ', and the first tone came late' : ''}` : `a session is at most ${minutes} minutes`}`);
       return true;
     }
 
-    // Goal reached: TCS >= 80 sustained for 60s — but never before the regime
-    // minimum dose has elapsed.
+    // Goal reached: TCS >= 80 sustained for 60s — but never before the least length.
     if (this._minDoseElapsed() && V.tcs >= goalTcs) {
       if (!this._goalSustainStart) this._goalSustainStart = performance.now() / 1000;
       if ((performance.now() / 1000 - this._goalSustainStart) >= goalSustain) {
@@ -1430,8 +1439,8 @@ export class PolicyEngine {
       this._goalSustainStart = null;
     }
 
-    // No tone needed: 15 minutes is enough.
-    if (this._holdReason === 'steady' && this.sessionDuration >= this._earliestClose()) {
+    // No tone needed: the least length is enough.
+    if (this._holdReason === 'steady' && this._minDoseElapsed()) {
       this._enterClosing(this._steadyWords().end);
       return true;
     }

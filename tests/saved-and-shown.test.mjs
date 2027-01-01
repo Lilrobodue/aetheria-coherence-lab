@@ -61,6 +61,14 @@ await test('a file says which scale its scores are on, and an old file still ope
   assert.equal(buildTaggerExport(s).summary.score_version, 1);
   assert.equal(generateReport(s).scoreVersion, 1);
 });
+await test('a file says which range set the length of the session, or that none did', () => {
+  const bus = new EventBus(), r = new SessionRecorder(bus, 'made-up', 'someone');
+  r.start();
+  assert.equal(r.toJSON().metadata.lengthRange, null);
+  bus.publish('Aetheria_State', { type: 'length', range: 'GUT' });
+  r.stop();
+  assert.equal(r.toJSON().metadata.lengthRange, 'GUT');
+});
 await test('a session cut short is put back together with its real length', async () => {
   const { assemble } = await import('../src/recording/session-store.js');
   const start = '2030-01-01T10:00:00.000Z';

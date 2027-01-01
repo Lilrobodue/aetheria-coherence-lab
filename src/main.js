@@ -465,7 +465,8 @@ async function endSession(reason) {
     app.dashboard.addLogEntry(
       `Interval coherence: cascade ${ia.cascade.coherenceScore} (${ia.cascade.classification}), ` +
       `3-6-9 ${(ia.cascade.ratio369 * 100).toFixed(0)}% · library ${ia.library.coherenceScore} · ` +
-      `duration ${ia.duration.actualMinutes} min (${ia.duration.status})`,
+      `duration ${ia.duration.actualMinutes} min` +
+      (ia.duration.protocol ? ` (usual for ${ia.duration.regime}: ${ia.duration.protocol.min} to ${ia.duration.protocol.max})` : ''),
       'system'
     );
   }
@@ -482,9 +483,10 @@ async function endSession(reason) {
 
 /** Why a session ended, in words anyone can follow. */
 function plainReason(reason) {
-  if (/Protocol optimal/.test(reason)) return 'The full time was reached.';
+  if (/Time to close/.test(reason)) return 'The time for this session was up.';
   if (/Goal reached|coherence held/.test(reason)) return 'You held your best level.';
-  if (/Fifteen minutes done/.test(reason)) return 'The 15 minutes are done.';
+  if (/as you chose/.test(reason)) return 'You chose to hold, with no tone playing.';
+  if (/Holding without a tone/.test(reason)) return 'It was holding, with no tone playing.';
   if (/already high at the start/.test(reason)) return 'Every part was already high at your start.';
   if (/on your own by the end/.test(reason)) return 'By the end you were steady on your own.';
   if (/Steady on your own/.test(reason)) return 'You were steady on your own the whole way.';

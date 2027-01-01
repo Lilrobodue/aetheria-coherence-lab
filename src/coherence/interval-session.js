@@ -76,14 +76,14 @@ export function sessionDurationMinutes(sessionJson) {
 
 /**
  * Run interval analysis for a session against BOTH data sources (Joseph's
- * choice): the delivered cascade and the full 27-position library. Also scores
- * the session's duration against the dominant regime's protocol.
+ * choice): the delivered cascade and the full 27-position library. Also compares
+ * the session's duration with the usual range of the regime that set it.
  *
  * @param {object} sessionJson - full session ({ metadata, streams })
  * @param {object} IA          - IntervalAnalysis API (window.IntervalAnalysis)
  * @param {Array}  frequencies - the 27-frequency library
  * @returns {{cascadePeaks:Array, libPeaks:Array, cascade:object, library:object,
- *           durationMinutes:number, duration:object, regime:string}}
+ *           durationMinutes:number, duration:object, regime:string, lengthRange:?string}}
  */
 export function analyzeSession(sessionJson, IA, frequencies) {
   const cascadePeaks = extractPlayedPeaks(sessionJson);
@@ -95,7 +95,12 @@ export function analyzeSession(sessionJson, IA, frequencies) {
   const minutes = sessionDurationMinutes(sessionJson);
   // Prefer the cascade's dominant regime; fall back to the library's, then GUT.
   const regime = cascade.summary.regime || library.summary.regime || 'GUT';
-  const duration = IA.evaluateDuration(regime, +minutes.toFixed(1));
+  // The range that set the length. Older files do not say, so there it is the regime above.
+  const set = sessionJson && sessionJson.metadata && sessionJson.metadata.lengthRange;
+  const lengthRange = set === undefined ? regime : set;
+  const duration = lengthRange
+    ? IA.evaluateDuration(lengthRange, +minutes.toFixed(1))
+    : { status: null, label: 'no range set its length', met: null, protocol: null };
 
   return {
     cascadePeaks,
@@ -105,6 +110,7 @@ export function analyzeSession(sessionJson, IA, frequencies) {
     durationMinutes: +minutes.toFixed(1),
     duration,
     regime,
+    lengthRange,
   };
 }
 
@@ -157,7 +163,7 @@ export function buildIntervalExport(analysis) {
     peaksAnalyzed: analysis.cascadePeaks.map(p => p.hz),
     duration: {
       actualMinutes: analysis.durationMinutes,
-      regime: analysis.regime,
+      regime: analysis.lengthRange,
       status: analysis.duration.status,
       met: analysis.duration.met,
       protocol: analysis.duration.protocol,

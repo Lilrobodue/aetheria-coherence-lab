@@ -1,8 +1,10 @@
 // How a whole session goes, for five made-up people and a dozen odd cases, on a made-up clock.
 // Each one runs 32 minutes through the real modules in its own process.
 //
-//   A tone or a clear line within 20 seconds of the end of the start, sessions that close between
-//   15 and 30 minutes, no tone for a part that is not measured, no tone picked on stale numbers.
+//   A tone or a clear line within 20 seconds of the end of the start, sessions that close in time
+//   for the range they began with (HEAD 10 to 15 minutes, HEART 15 to 20, and a long closing hug
+//   on top of that; GUT 20 to 30, or from 15 when the signal is gone; none 15 to 30),
+//   no tone for a part that is not measured, no tone picked on stale numbers.
 //
 // Run: node tests/session-flow.test.mjs
 
@@ -14,6 +16,7 @@ import { makeLab, heart, rng, gauss, brainMaker } from './lab-sim.mjs';
 
 const calm = () => ({ rr: heart({ bpm: 6, depth: 70 }), eeg: { alpha: 16 } });
 const heartLow = () => ({ rr: heart({ bpm: 15, depth: 55 }), eeg: { alpha: 16 } });
+const gutLow = () => ({ rr: heart({ base: 680, bpm: 19, depth: 6, jitter: 5, slow: 5 }), eeg: { alpha: 16 } });
 const strapGone = (o, from, to) => { const { rr } = o; return { ...o, rr: Object.assign((t, r) => rr(t, r), { gone: (t) => t >= from && t < to }) }; };
 // Every sensor hears the same drift, as wide as a brain's waves, and the same hum. Only a little hiss is its own.
 const oneForAll = (hiss, hum) => { let at = -1, x, make; return (n, i0, c, r) => { make ??= brainMaker(r); if (at !== i0) { at = i0; x = make(n, i0, { alpha: 9 }); } return x.map((v, i) => v + hum * Math.sin(2 * Math.PI * 60 * (i0 + i) / 256) + hiss * gauss(r)); }; };
@@ -44,9 +47,9 @@ const PEOPLE = {
   'strap goes, head was high': () => { const rr = heart({ bpm: 15, depth: 8, slow: 5 }); return { eeg: { alpha: 16 }, rr: Object.assign((t, r) => rr(t, r), { gone: (t) => t > 95 && t % 60 < 25 }) }; },
   'strap in and out from the start': () => { const { rr } = heartLow(); return { eeg: false, rr: Object.assign((t, r) => rr(t, r), { gone: (t) => t % 60 < 12 }) }; },
   'strap away too much from the start': () => { const { rr } = heartLow(); return { eeg: false, rr: Object.assign((t, r) => rr(t, r), { gone: (t) => t % 60 < 25 }) }; },
-  'headband off for good, then a short strap gap': () => ({ rr: strapGone(heartLow(), 1000, 1010).rr, eeg: (t) => (t < 300 ? { alpha: 16 } : null) }),
+  'headband off for good, then a short strap gap': () => ({ rr: strapGone(heartLow(), 930, 940).rr, eeg: (t) => (t < 300 ? { alpha: 16 } : null) }),
   'strap silent in the middle of the start': () => ({ eeg: false, rr: strapGone(heartLow(), 40, 85).rr }),
-  'strap alone, one long gap': () => ({ eeg: false, rr: strapGone(heartLow(), 1000, 1080).rr }),
+  'strap alone, one long gap': () => ({ eeg: false, rr: strapGone(gutLow(), 1000, 1080).rr }),
   'strap alone, off for good in the start': () => ({ eeg: false, rr: strapGone(heartLow(), 40, 1e9).rr }),
   'strap alone, off for good': () => ({ eeg: false, rr: strapGone(heartLow(), 790, 1e9).rr }),
   'calm, mixed chosen by hand, then not': () => ({ ...PEOPLE['calm, then not'](), on: (t, { pol }) => { if (Math.abs(t - 130) < 0.5) pol.setClassificationOverride('mixed'); } }),
@@ -60,7 +63,7 @@ if (process.argv[2]) { // one person, in a process of its own
   const lab = await makeLab(), s = lab.run({ secs: 1900, ...PEOPLE[process.argv[2]]() });
   const last = s.coh[s.coh.length - 1];
   process.stdout.write('\n#' + JSON.stringify({
-    classes: s.classes, tones: s.tones, holds: s.holds, end: s.end, final: s.pol.classification, last,
+    range: s.pol._lengthRange ?? null, classes: s.classes, tones: s.tones, holds: s.holds, end: s.end, final: s.pol.classification, last,
     held: s.told.filter((l) => /Holding until|Listening again/.test(l)).length / s.told.length,
     said: [...new Set(s.told)], states: s.states, lines: s.events.filter((e) => e.type === 'hold').length, bcs: s.bcs.map((b) => b.bcs).filter((b) => b !== null),
   }) + '\n');
@@ -103,7 +106,8 @@ for (const n of measured) {
     const at = Math.min(played(r)[0]?.t ?? Infinity, r.holds.find((h) => h.t >= startEnd(r) - 1 && h.message)?.t ?? Infinity);
     assert.ok(at - startEnd(r) <= 20, `nothing until ${at.toFixed(0)} s, the start ended at ${startEnd(r)?.toFixed(0)} s`);
   });
-  test(`${n}: closes by itself between 15 and 30 minutes`, () => assert.ok(r.end && r.end.t >= 900 && r.end.t <= 1800, `end ${r.end ? r.end.t.toFixed(0) : 'never'} s`));
+  const [from, to] = { HEAD: [10, 18], HEART: [15, 23], GUT: [/signal/i.test(r.end?.reason) ? 15 : 20, 30] }[r.range] ?? [15, 30];
+  test(`${n}: closes by itself between ${from} and ${to} minutes (${r.range ?? 'no range'})`, () => assert.ok(r.end && r.end.t >= from * 60 && r.end.t <= to * 60, `end ${r.end ? r.end.t.toFixed(0) : 'never'} s`));
 }
 
 console.log('\nThe details:');
@@ -153,7 +157,7 @@ test('a sensor that keeps dropping out during the start does not hold the sessio
 });
 test('carrying on without one sensor, a short gap in the other does not end the session', () => {
   const r = results['headband off for good, then a short strap gap'];
-  assert.ok(r.end && r.end.t > 1100, `end ${r.end?.t.toFixed(0)} s: ${r.end?.reason}`);
+  assert.ok(r.end && r.end.t > 1010, `end ${r.end?.t.toFixed(0)} s: ${r.end?.reason}`);
 });
 test('a silent sensor says so during the start too', () => {
   const said = results['strap silent in the middle of the start'].holds.find((h) => h.t > 40 && /Waiting for a signal/.test(h.message ?? ''));

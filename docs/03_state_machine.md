@@ -329,24 +329,35 @@ Every numeric threshold above (15, 70, 50, 10, 0.1, etc.) is a config value load
 
 ## 5. Termination Conditions (path to CLOSING)
 
-**Minimum-dose floor (multi-app update):** no *automatic* close — goal, sustained-peak, unified-coherence, stagnation, or the duration cap — may fire before the active target regime has had its protocol **minimum** dose. This mirrors `DURATION_PROTOCOL` so dense tissue gets sustained exposure:
+**Session length:** the range of the first tone sets how long the session is.
 
-| Target regime | Minimum (no close before) | Optimal (cap for a non-converging session) |
-|---------------|---------------------------|--------------------------------------------|
-| HEAD          | 15 min                    | 20 min                                     |
-| HEART         | 25 min                    | 30 min                                     |
-| GUT           | 25 min                    | 30 min                                     |
+| Range of the first tone | Least (no close before) | Usual (ends about then, if not sooner) | Most   |
+|-------------------------|-------------------------|----------------------------------------|--------|
+| HEAD                    | 10 min                  | 15 min                                 | 20 min |
+| HEART                   | 15 min                  | 20 min                                 | 30 min |
+| GUT                     | 20 min                  | 30 min                                 | 30 min |
+| none                    | 15 min                  | 30 min                                 | 30 min |
 
-Configured in `policy.json` under `regime_protocol_sec` (seconds); `session_min_duration_sec` / `session_max_duration_sec` are the fallback when no target regime is set. **User stop is never gated** — the user can end any session at any time.
+These follow `DURATION_PROTOCOL`, and no session goes past 30 minutes. They are a choice, based on what studies of meditation, slow breathing and low sound have used. No study compares the three ranges.
 
-Once past the minimum dose, the active session ends and the biofield hug begins when **any** of the following is true:
+- **The length is settled once.** When the target moves from one range to another, the end stays where it was. So a change late in a session does not end it at once.
+- **"None"** is for a start that needed no tone.
+- **A late first tone** (a sensor that was quiet for long) moves the end along. When it comes after the least length of its range, the session ends as much later, up to the most.
+- The start (90 to 150 s, longer when a sensor goes quiet) counts as part of the session.
+- Closing takes 45 s to three minutes. It begins 45 s before the usual length, and never later than 190 s before the 30 minutes: a long hug still fits. So a GUT session that runs its full time ends between 27 and 30 minutes.
+
+Configured in `policy.json` under `regime_protocol_sec` (seconds); `session_min_duration_sec` / `session_max_duration_sec` are the "none" row. **User stop is never gated** — the user can end any session at any time.
+
+Once past the least length, the active session ends and the biofield hug begins when **any** of the following is true:
 
 1. **Goal reached:** TCS ≥ 80 sustained for 60 s
 2. **Convergence:** sustained-peak / unified-coherence / stagnation closers fire
-3. **Duration cap:** session reaches the target regime's protocol optimal (a non-converging session closes at full dose rather than running forever)
-4. **User stop:** explicit stop command (not gated by the minimum-dose floor)
+3. **Time to close:** the session comes to its usual length (a non-converging session does not run forever)
+4. **User stop:** explicit stop command (never gated)
 5. **Diminishing returns:** consecutive PIVOTS with no TCS improvement → system concludes today is not the day, fades out gracefully
-6. **Sensor failure:** contact quality drops below threshold and doesn't recover within 30 s
+6. **No tone needed:** the system is holding without a tone, by its own reading or as the user chose
+
+Only a missing signal can end a session before its least length: two minutes without any, and never before 15 minutes (10 when its range is HEAD).
 
 ---
 
@@ -390,7 +401,7 @@ Non-negotiable rules:
 1. **The user can stop at any time** — physical button + voice command + screen tap all work
 2. **The system never overrides user discomfort** — if a frequency is marked uncomfortable mid-session, it's added to the "do not play" list immediately and the next ASSESS skips that whole digital-root family for the rest of the session
 3. **No claims of medical efficacy** — the report and UI use coherence/resonance language, never medical/diagnostic language
-4. **Session caps are absolute** — even if the user wants to continue past 60 minutes, the system requires a hard break and re-baseline
+4. **Session caps are absolute** — even if the user wants to continue past 30 minutes, the system requires a hard break and re-baseline
 5. **The system explains its choices** — every state transition writes a one-line natural-language reason to the session log: *"Advanced from 528Hz to 639Hz because HEART score saturated (sigmoid 0.71) and the cascade continues to HEAD regime."*
 
 ---

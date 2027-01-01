@@ -38,9 +38,9 @@
   "session_max_duration_sec": 1800,
   "session_min_duration_sec": 900,
   "regime_protocol_sec": {
-    "GUT":   { "min": 1500, "optimal": 1800 },
-    "HEART": { "min": 1500, "optimal": 1800 },
-    "HEAD":  { "min": 900,  "optimal": 1200 }
+    "GUT":   { "min": 1200, "optimal": 1800, "max": 1800 },
+    "HEART": { "min": 900,  "optimal": 1200, "max": 1800 },
+    "HEAD":  { "min": 600,  "optimal": 900,  "max": 1200 }
   },
   "goal_tcs_threshold": 80,
   "goal_sustain_duration_sec": 60,

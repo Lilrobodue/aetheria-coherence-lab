@@ -162,7 +162,7 @@ try {
     var casTab = document.querySelector('#interval-lab-modal .il-tab[data-src="cascade"]');
     if (casTab) casTab.click();
     var durCard = Array.from(document.querySelectorAll('#il-summary .il-card-label'))
-      .some(function(e){ return /Duration vs Protocol/.test(e.textContent); });
+      .some(function(e){ return /Session Length/.test(e.textContent); });
     var xcorr = document.querySelector('#il-crosscorr canvas');
     var rows = document.querySelectorAll('#il-table .il-tbl tbody tr').length;
     return { durCard: durCard, xcorrWidth: xcorr ? xcorr.width : 0, cascadeRows: rows };
@@ -183,7 +183,7 @@ try {
   check('lab modal opens (visible)', opened.visible === true);
   check('library interval table renders rows', opened.tableRows > 0, `${opened.tableRows} rows`);
   check('number-line canvas has width', opened.numberlineWidth > 0, `${opened.numberlineWidth}px buffer`);
-  check('cascade tab shows duration-vs-protocol card', cascade.durCard === true);
+  check('cascade tab shows the session length card', cascade.durCard === true);
   check('cascade interval table renders rows', cascade.cascadeRows === 6, `${cascade.cascadeRows} rows (expect 6 for 4 freqs)`);
   check('brain↔audio cross-corr canvas has width', cascade.xcorrWidth > 0, `${cascade.xcorrWidth}px buffer`);
   check('no page exceptions', exceptions.length === 0, exceptions.join(' | ') || 'none');

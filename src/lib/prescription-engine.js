@@ -20,14 +20,16 @@
 
   function safeRequire(p) { try { return require(p); } catch (e) { return null; } }
 
+  // Minutes: least, usual, most. A choice, based on what studies of meditation, slow breathing and
+  // low sound have used. No study compares the three ranges.
   const DURATION_PROTOCOL = (IA && IA.DURATION_PROTOCOL) || {
-    HEAD:  { min: 15, optimal: 20, max: 30,  label: 'Neural tissue — fastest response' },
-    HEART: { min: 25, optimal: 30, max: 45,  label: 'Emotional/organ tissue — medium density' },
-    GUT:   { min: 40, optimal: 45, max: 60,  label: 'Physical body — densest tissue' },
-    FULL_ALIGNMENT: { min: 60, optimal: 75, max: 90, label: 'Full body coherence — all layers' },
-    VORTEX: { min: 40, optimal: 45, max: 50, label: 'Monastery protocol — 45 min standard' },
-    OUROBOROS: { min: 25, optimal: 30, max: 40, label: 'Closed loop — complete circuit' },
-    CABI:  { min: 75, optimal: 90, max: 120, label: 'Full CABI journey — 110 steps' },
+    HEAD:  { min: 10, optimal: 15, max: 20,  label: 'A good length for this range' },
+    HEART: { min: 15, optimal: 20, max: 30,  label: 'A good length for this range' },
+    GUT:   { min: 20, optimal: 30, max: 45,  label: 'A good length for this range' },
+    FULL_ALIGNMENT: { min: 60, optimal: 75, max: 90, label: 'All three ranges' },
+    VORTEX: { min: 40, optimal: 45, max: 50, label: 'A good length for this walk' },
+    OUROBOROS: { min: 25, optimal: 30, max: 40, label: 'Closed loop, complete circuit' },
+    CABI:  { min: 75, optimal: 90, max: 120, label: 'Full CABI journey, 110 steps' },
   };
 
   const recommendDuration = (IA && IA.recommendDuration) || function (regime, walkType) {
@@ -39,6 +41,11 @@
     if (regime && DURATION_PROTOCOL[regime]) return DURATION_PROTOCOL[regime];
     return DURATION_PROTOCOL.FULL_ALIGNMENT;
   };
+
+  // A session under the usual range says what the range is. Short is never a fault.
+  function shortNote(proto, minutes) {
+    return minutes < proto.min ? `The usual range is ${proto.min}-${proto.max} min; a shorter session is fine too.` : null;
+  }
 
   function average(arr) { return arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0; }
 
@@ -148,7 +155,7 @@
       regime_priority: 'GUT',
       walk_affinity: ['Layer Ascent', 'Pillar Walk'],
       duration_tier: 'GUT',
-      description: 'PTSD responds to Foundation (174 Hz) for establishing safety in the body. Deep GUT grounding before any emotional work. Long sessions recommended.'
+      description: 'PTSD responds to Foundation (174 Hz) for establishing safety in the body. Deep GUT grounding before any emotional work.'
     },
     dissociation: {
       primary: { regime: 'GUT', pos: 1, hz: 174, name: 'Foundation' },
@@ -170,7 +177,7 @@
       regime_priority: 'GUT',
       walk_affinity: ['Layer Ascent', 'Ouroboros'],
       duration_tier: 'GUT',
-      description: 'FND is the nervous system expressing overload. GUT grounding calms the physical body. Long sessions (45+ min) allow the nervous system to fully de-escalate.'
+      description: 'FND is the nervous system expressing overload. GUT grounding calms the physical body. An unhurried session gives time to slow right down.'
     },
     tbi: {
       primary: { regime: 'HEAD', pos: 5, hz: 4920, name: 'Harmony' },
@@ -226,7 +233,7 @@
       regime_priority: 'GUT',
       walk_affinity: ['Flying Star Vortex', 'Layer Ascent'],
       duration_tier: 'GUT',
-      description: 'Chronic pain lives in dense tissue. Liberation (396) for releasing held pain patterns. Long GUT sessions (45+ min) as per monastery protocol — dense matter needs sustained exposure.'
+      description: 'For pain that stays, Liberation (396) leads, traditionally associated with letting go, in unhurried GUT sessions.'
     },
     migraines: {
       primary: { regime: 'GUT', pos: 9, hz: 963, name: 'Sri Yantra' },
@@ -237,7 +244,7 @@
       regime_priority: 'GUT',
       walk_affinity: ['Layer Ascent'],
       duration_tier: 'GUT',
-      description: 'Migraine with aura: avoid stimulating frequencies. Gentle GUT grounding. Foundation (174) for body calming. Sri Yantra (963) for coherence building at the GUT-HEART transition. Quiet, low volume, extended sessions.'
+      description: 'Migraine with aura: avoid stimulating frequencies. Gentle GUT grounding. Foundation (174) for body calming. Sri Yantra (963) for coherence building at the GUT-HEART transition. Quiet, low volume.'
     },
     plantar_fasciitis: {
       primary: { regime: 'GUT', pos: 1, hz: 174, name: 'Foundation' },
@@ -247,7 +254,7 @@
       regime_priority: 'GUT',
       walk_affinity: ['Layer Ascent'],
       duration_tier: 'GUT',
-      description: 'Foundation (174 Hz) — the lowest, most physically grounding frequency. Targets the literal foundation of the body (feet). Long GUT sessions for dense tissue penetration.'
+      description: 'A pairing by image: Foundation (174 Hz), the lowest tone, for the body\'s own foundation, the feet.'
     },
     // ─── DIGESTIVE ───
     gerd: {
@@ -295,7 +302,7 @@
       regime_priority: 'GUT',
       walk_affinity: ['Layer Ascent'],
       duration_tier: 'GUT',
-      description: 'Insomnia: Foundation (174) at lowest pitch for deep body relaxation. Slow Layer Ascent through GUT only — stay in GUT regime, do not ascend to stimulating HEAD frequencies before sleep. Extended sessions (45-60 min) for full body wind-down.'
+      description: 'Insomnia: Foundation (174) at lowest pitch for deep body relaxation. Slow Layer Ascent through GUT only — stay in GUT regime, do not ascend to stimulating HEAD frequencies before sleep. Take all the time you like to wind down.'
     },
     // ─── TINNITUS ───
     tinnitus: {
@@ -386,14 +393,14 @@
     if (constraints.availableTime < 20) {
       return {
         walk: 'single_frequency', steps: 1,
-        reason: 'Limited time. Single frequency focus for maximum impact in short session.',
+        reason: 'One tone, held, suits this length.',
         duration: constraints.availableTime
       };
     }
     if (constraints.availableTime < 35) {
       return {
         walk: 'Layer Ascent', steps: 27,
-        reason: 'Short session. Layer Ascent provides complete regime coverage in minimum time.',
+        reason: 'Layer Ascent provides complete regime coverage in minimum time.',
         duration: Math.min(constraints.availableTime, recommendDuration(dominantRegime).optimal)
       };
     }
@@ -470,7 +477,7 @@
     if (['chronic_pain', 'fnd', 'plantar_fasciitis'].includes(primary)) {
       return {
         walk: 'Layer Ascent', steps: 27,
-        reason: 'Physical conditions need sustained GUT exposure. Layer Ascent spends the most consecutive time in GUT regime before ascending. Long duration for dense tissue penetration.',
+        reason: 'For the body: Layer Ascent stays longest in the GUT regime before it climbs.',
         duration: recommendDuration('GUT').optimal
       };
     }
@@ -502,7 +509,7 @@
       actions: [
         { priority: 1, action: 'shift_to_source', description: 'Switch to SOURCE (2178 Hz) for 5 minutes as a reset point. SOURCE is the universal center — if nothing else is working, return to center.' },
         { priority: 2, action: 'change_walk', description: 'If current walk is Layer Ascent, switch to Vortex. If Vortex, switch to Pillar. Change the movement pattern — the brain may have habituated to the current sequence.' },
-        { priority: 3, action: 'reduce_regime', description: 'If in HEAD regime, drop to HEART. If in HEART, drop to GUT. The user may need more grounding before ascending. Dense tissue may not have caught up.' }
+        { priority: 3, action: 'reduce_regime', description: 'If in HEAD regime, drop to HEART. If in HEART, drop to GUT. The user may want more grounding before ascending.' }
       ]
     },
     coherence_drop: {
@@ -622,7 +629,7 @@
         frequency: { hz: 528, regime: 'GUT', pos: 5, name: 'Love Frequency' },
         supportingFrequencies: [{ regime: 'GUT', pos: 1, hz: 174, name: 'Foundation' }],
         walk: { name: 'Layer Ascent', steps: 27, reason: 'No specific condition supplied. Standard grounding progression.' },
-        duration: { recommended: proto.optimal, minimum: proto.min, actual, adequate: actual >= proto.min, label: proto.label, warning: null },
+        duration: { recommended: proto.optimal, minimum: proto.min, actual, adequate: actual >= proto.min, label: proto.label, warning: shortNote(proto, actual) },
         coherenceTarget: { minimum: 50, optimal: 70, stretch: 85, athenaRequired: !!userInput.constraints.athenaConnected },
         trackFilter: { minimumCoherenceScore: 70, preferredRegime: dr, requiredFrequency: 528, walkOrder: 'Layer Ascent' },
         safety: safety.warnings, contraindicated: safety.contraindicated,
@@ -690,8 +697,7 @@
         actual: actualDuration,
         adequate: durationAdequate,
         label: durationProtocol.label,
-        warning: !durationAdequate ?
-          `Session is ${actualDuration} min but ${durationProtocol.min} min minimum recommended for ${priority.dominantRegime} regime. Shorter sessions may not allow dense tissue to fully respond.` : null,
+        warning: shortNote(durationProtocol, actualDuration),
       },
       coherenceTarget,
       trackFilter,
@@ -747,9 +753,7 @@
     // Duration
     if (p.duration.actual != null) {
       explanation += `**Duration:** ${p.duration.actual} minutes. `;
-      explanation += `${p.duration.label}. `;
-      if (p.duration.warning) explanation += `⚠️ ${p.duration.warning} `;
-      if (p.duration.adequate) explanation += `This meets the recommended duration for ${p.conditions.dominantRegime} regime work.`;
+      explanation += p.duration.warning || `${p.duration.label}.`;
       explanation += `\n\n`;
     }
 
@@ -834,9 +838,9 @@
     const anx = generatePrescription({ conditions: { active: ['anxiety'], primary: 'anxiety' }, state: { energyLevel: 'good', mood: 'anxious' }, constraints: { availableTime: 45, experience: 'intermediate' } });
     check('anxiety -> Flying Star Vortex', anx.walk.name === 'Flying Star Vortex');
 
-    // Duration: short session flags inadequate for GUT
-    const shortSess = generatePrescription({ conditions: { active: ['chronic_pain'], primary: 'chronic_pain' }, state: { energyLevel: 'good' }, constraints: { availableTime: 22, experience: 'intermediate' } });
-    check('short GUT session flags duration warning', shortSess.duration.adequate === false && !!shortSess.duration.warning);
+    // Duration: a short GUT session says what the usual range is
+    const shortSess = generatePrescription({ conditions: { active: ['chronic_pain'], primary: 'chronic_pain' }, state: { energyLevel: 'good' }, constraints: { availableTime: 18, experience: 'intermediate' } });
+    check('a short GUT session says the usual range', shortSess.duration.adequate === false && /20-45 min; a shorter session is fine/.test(shortSess.explanation));
 
     // Herbal pairing maps correctly
     check('herbal pairing for insomnia', /valerian/.test(getHerbalPairing('insomnia') || ''));

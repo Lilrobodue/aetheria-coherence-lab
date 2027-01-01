@@ -35,14 +35,16 @@
     { name: 'double_octave',  value: 4.0 },
   ];
 
+  // Minutes: least, usual, most. A choice, based on what studies of meditation, slow breathing and
+  // low sound have used. No study compares the three ranges.
   const DURATION_PROTOCOL = {
-    HEAD:  { min: 15, optimal: 20, max: 30,  label: 'Neural tissue — fastest response' },
-    HEART: { min: 25, optimal: 30, max: 45,  label: 'Emotional/organ tissue — medium density' },
-    GUT:   { min: 40, optimal: 45, max: 60,  label: 'Physical body — densest tissue' },
-    FULL_ALIGNMENT: { min: 60, optimal: 75, max: 90, label: 'Full body coherence — all layers' },
-    VORTEX: { min: 40, optimal: 45, max: 50, label: 'Monastery protocol — 45 min standard' },
-    OUROBOROS: { min: 25, optimal: 30, max: 40, label: 'Closed loop — complete circuit' },
-    CABI:  { min: 75, optimal: 90, max: 120, label: 'Full CABI journey — 110 steps' },
+    HEAD:  { min: 10, optimal: 15, max: 20,  label: 'A good length for this range' },
+    HEART: { min: 15, optimal: 20, max: 30,  label: 'A good length for this range' },
+    GUT:   { min: 20, optimal: 30, max: 45,  label: 'A good length for this range' },
+    FULL_ALIGNMENT: { min: 60, optimal: 75, max: 90, label: 'All three ranges' },
+    VORTEX: { min: 40, optimal: 45, max: 50, label: 'A good length for this walk' },
+    OUROBOROS: { min: 25, optimal: 30, max: 40, label: 'Closed loop, complete circuit' },
+    CABI:  { min: 75, optimal: 90, max: 120, label: 'Full CABI journey, 110 steps' },
   };
 
   // Maps walk display names -> DURATION_PROTOCOL keys so callers can pass a
@@ -254,16 +256,16 @@
     return DURATION_PROTOCOL.FULL_ALIGNMENT;
   }
 
-  // Given a session's actual minutes + regime, report whether it met protocol.
+  // Given a session's actual minutes + regime, say how it compares with the usual range. No length is a fault.
   function evaluateDuration(regime, actualMinutes, walkType = null) {
     const proto = recommendDuration(regime, walkType);
     let status, label;
     if (actualMinutes >= proto.min && actualMinutes <= proto.max) {
-      status = 'optimal'; label = `Within optimal range (${proto.min}-${proto.max} min)`;
+      status = 'optimal'; label = `Within the usual range (${proto.min}-${proto.max} min)`;
     } else if (actualMinutes > proto.max) {
-      status = 'extended'; label = `Beyond recommended (${proto.max} min max) — fine if intentional`;
+      status = 'extended'; label = `Longer than the usual range (${proto.min}-${proto.max} min), which is fine`;
     } else {
-      status = 'short'; label = `Below minimum (${proto.min} min recommended)`;
+      status = 'short'; label = `Shorter than the usual range (${proto.min}-${proto.max} min), which is fine`;
     }
     return { status, label, met: actualMinutes >= proto.min, protocol: proto };
   }
