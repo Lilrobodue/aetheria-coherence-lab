@@ -49,16 +49,16 @@ test('reset() lets a fresh session calibrate cleanly after a prior session', () 
   });
   assert.equal(sc.calibrated, true);
 
-  // Session 2: moderate features — without reset, scores pinned near 0
+  // Session 2: moderate features. This used to assert that the stale start pinned the score near 0:
+  // that was the fault. The start may change what "compared with your start" says, never the score.
   const session2Gut = { hfPower: 195, sd1: 24, rsaAmplitude: 45 };
   const stale = sc.scoreGut(session2Gut);
-  assert.ok(stale.sigmoid < 0.1,
-    `expected stale score to be pinned low, got ${stale.sigmoid}`);
+  assert.ok(stale.vsStart < 0, `below session 1's start, got ${stale.vsStart}`);
 
-  // After reset the scorer falls back to the pre-baseline heuristic path.
   sc.reset();
   assert.equal(sc.calibrated, false);
   const fresh = sc.scoreGut(session2Gut);
+  assert.equal(stale.sigmoid, fresh.sigmoid, 'the start changed the score');
   assert.ok(fresh.sigmoid > 0.5,
     `fresh (uncalibrated) score should land in healthy range for healthy HRV; got ${fresh.sigmoid}`);
 });

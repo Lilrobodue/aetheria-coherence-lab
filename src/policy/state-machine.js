@@ -4,14 +4,18 @@
 //
 // This is the closed loop. Every transition is logged with a plain-English reason.
 
+import { computeTCS } from '../coherence/tcs.js';
 import { ArousalAnchor } from './arousal-anchor.js';
 import { CascadeCursor, selectFirstFrequency, selectNextFrequency, onDirectionFlip } from './selection-rules.js';
 import { evaluate } from './evaluate-rules.js';
 import { mean, std } from '../math/stats.js';
-import { classify, deficitRegime, CLASSIFICATIONS } from './baseline-classifier.js';
+import { classify, CLASSIFICATIONS } from './baseline-classifier.js';
 import { summarizeBaseline, spinStrength } from './baseline-stats.js';
-import { runProtocol, resolveTargetRegime, selectCrossRegimeEscalation, selectClosingBridge } from './protocols.js';
+import { runProtocol, deficitProtocol, selectCrossRegimeEscalation, selectClosingBridge } from './protocols.js';
 
+const REGIMES = ['GUT', 'HEART', 'HEAD'];
+const PARTS_OF = { strap: ['GUT', 'HEART'], headband: ['HEAD'] };
+const isCalm = (c) => c === CLASSIFICATIONS.REGULATED_ACTIVE || c === CLASSIFICATIONS.REGULATED_STABLE;
 const STATES = ['STARTUP', 'BASELINE', 'ASSESS', 'PRESCRIBE', 'ENTRAIN', 'EVALUATE', 'CLOSING', 'COMPLETE', 'PAUSE', 'ABORT'];
 
 export class PolicyEngine {
@@ -108,6 +112,32 @@ export class PolicyEngine {
     this._regimeHistory = [];         // [{regime, attempts, peaks, escalated:boolean, at:t}]
     // Last enriched reason block — attached to the next ASSESS→PRESCRIBE transition.
     this._lastSelectionLog = null;
+
+    // The person chose their own Arrival state. The app never changes it back.
+    this._override = null;
+    // Baseline clock: runs from its first second, through any extensions.
+    this._baselineStart = null;
+    this._baselineTotals = [];
+    // 30-second look at how things stand now, while a session runs.
+    this._rebase = null;
+    // Holding: what the person is told while no new tone is chosen.
+    this._holdReason = null;
+    this._quietSince = null;   // nothing at all is measured since
+    this._nothing = 0;         // seconds with nothing measured at all, wearing off at half speed
+    this._heardAny = false;    // some part was measured in this session
+    this._heardAt = 0;         // when a sensor last sent something, during the start
+    this._without = null;      // 'strap' or 'headband': carrying on without it
+    this._waited = 0;          // seconds spent holding, wearing off at half speed while all is well
+    this._wellFor = 0;         // seconds in a row with every part measured
+    this._trustAfter = 30;     // how long a lost part has to stay before it counts again
+    this._lost = { strap: { sec: 0, times: 0, now: false }, headband: { sec: 0, times: 0, now: false } };
+    this._looks = [];          // what each look at the person said: the start, then every five minutes
+    this._lastLook = null;     // the levels of the latest one, when it came after the start
+    this._lowFor = 0;          // seconds that a part which was high has now been low
+    this._toneStart = 0;
+    this._partsKey = null;
+    this._lastTickAt = null;
+    this._gentleUntil = 0;
   }
 
   get state() { return this._state; }
@@ -138,14 +168,20 @@ export class PolicyEngine {
           if (this._tcsSamples.length > 120) this._tcsSamples.shift();
         }
         if (p && this._phase === 'baseline') {
+          // A part counts towards the start once its window is full. Before that its score is still
+          // growing into its meaning, which would look like an unsteady person.
+          const f = this._latestFeatures || {};
+          const full = (part) => (f[part]?.settled === false ? null : p[part]);
           this._baselineCoherenceSamples.push({
             t,
-            gut: p.gut, heart: p.heart, head: p.head,
+            gut: full('gut'), heart: full('heart'), head: full('head'),
             harm: p.harmonicLock ?? null,
             triunePLV: p.triunePLV ?? null,
-            deficit: p.deficit ?? null, // needed for baseline.deficit_majority vote (targeted-selection spec §3.1)
+            deficit: p.settled === false ? null : p.deficit ?? null, // needed for baseline.deficit_majority vote (targeted-selection spec §3.1)
           });
+          if (p.settled !== false && p.tcs != null) this._baselineTotals.push({ t, tcs: p.tcs, parts: p.parts });
         }
+        if (p && this._rebase) { const v = this._view(p); this._rebase.samples.push({ t, gut: v.gut, heart: v.heart, head: v.head }); }
         if (p && p.gut != null && isFinite(p.gut)) {
           this._rollingGutSamples.push({ t, gut: p.gut });
           while (this._rollingGutSamples.length && t - this._rollingGutSamples[0].t > 30) {
@@ -174,7 +210,7 @@ export class PolicyEngine {
           const s = spinStrength({
             hrvCoherence: f.heart?.hrvCoherence,
             rmssd: f.heart?.rmssd,
-            kuramoto: p.kuramoto,
+            kuramoto: f.heart?.rhythm ?? p.kuramoto,
           });
           this._spinCurrent = s;
           if (s >= this._spinPeakSinceBaseline) {
@@ -184,8 +220,8 @@ export class PolicyEngine {
             this._spinDeclineSince = t;
           }
         }
-        // Phase-transition event triggers an immediate quick re-baseline.
-        if (p.phaseTransition?.detected && this._phase === 'prescription') {
+        // The moment the parts become unified triggers an immediate quick re-baseline.
+        if (p.phaseTransition?.justFired && this._phase === 'prescription') {
           this._requestQuickRebaseline('phase transition detected');
         }
       })
@@ -199,6 +235,7 @@ export class PolicyEngine {
 
   /** Stop the session. */
   stop() {
+    clearTimeout(this._finishTimer); // stopped during the last heartbeats: the app ends it now
     if (this._interval) clearInterval(this._interval);
     this._interval = null;
     for (const unsub of this._unsubscribers) unsub();
@@ -206,6 +243,21 @@ export class PolicyEngine {
 
     this.bus.publish('Aetheria_Prescription', { action: 'stop' });
     this._transition('COMPLETE', 'Session stopped by user');
+  }
+
+  /**
+   * The person says what their arrival state is. It stands for the whole session: no later
+   * measurement changes it. Takes effect at once.
+   */
+  setClassificationOverride(classification) {
+    const from = this._classification;
+    this._override = classification;
+    this._classification = classification;
+    this._targetRegime = null; // the chosen protocol picks its own target
+    this.bus.publish('Aetheria_State', { type: 'classification_shift', from, to: classification, source: 'user_override' });
+    if (this._state === 'ENTRAIN' || this._state === 'EVALUATE') {
+      this._transition('ASSESS', `You chose ${classification.replace('_', ' ')}`);
+    }
   }
 
   _transition(newState, reason) {
@@ -240,32 +292,41 @@ export class PolicyEngine {
   }
 
   _tick() {
-    const V = this._latestCoherence;
     const F = this._latestFeatures;
-    const duration = this.stateDuration;
+    const nowSec = performance.now() / 1000;
+    const sinceTick = this._lastTickAt === null ? 1 : nowSec - this._lastTickAt;
+    this._lastTickAt = nowSec;
 
-    switch (this._state) {
-      case 'STARTUP':
-        this._tickStartup();
-        break;
-      case 'BASELINE':
-        this._tickBaseline(V, F, duration);
-        break;
-      case 'ASSESS':
-        this._tickAssess(V);
-        break;
-      case 'PRESCRIBE':
-        this._tickPrescribe(V);
-        break;
-      case 'ENTRAIN':
-        this._tickEntrain(V, F, duration);
-        break;
-      case 'EVALUATE':
-        this._tickEvaluate(V);
-        break;
-      case 'CLOSING':
-        this._tickClosing(V, duration);
-        break;
+    const choosing = ['ASSESS', 'PRESCRIBE', 'ENTRAIN', 'EVALUATE'].includes(this._state);
+    if (choosing && this._holdForQuiet(this._latestCoherence, sinceTick)) {
+      // Time spent holding is not time spent with the tone being judged.
+      this._stateStart += sinceTick;
+    } else {
+      const V = this._view(this._latestCoherence);
+      if (choosing) this._noticeParts(V);
+      switch (this._state) {
+        case 'STARTUP':
+          this._tickStartup(V);
+          break;
+        case 'BASELINE':
+          this._tickBaseline(V, F, sinceTick);
+          break;
+        case 'ASSESS':
+          this._tickAssess(V);
+          break;
+        case 'PRESCRIBE':
+          this._tickPrescribe(V);
+          break;
+        case 'ENTRAIN':
+          this._tickEntrain(V, F, this.stateDuration);
+          break;
+        case 'EVALUATE':
+          this._tickEvaluate(V);
+          break;
+        case 'CLOSING':
+          this._tickClosing(V, this.stateDuration);
+          break;
+      }
     }
 
     // Update session info on bus
@@ -279,10 +340,17 @@ export class PolicyEngine {
       stateTime: this.stateDuration,
       phase: this._phase,
       classification: this._classification,
+      line: this._line(),
+      baselineLeft: this._state === 'BASELINE' && !this._holdReason
+        ? Math.max(0, Math.ceil(this._baselineTarget() - (nowSec - this._baselineStart))) : null,
     });
 
+    if (this._rebase && this.sessionDuration - this._rebase.since >= (this.config.rebaseline_quick_duration_sec ?? 30)) {
+      this._finishQuickRebaseline();
+    }
+
     // Periodic quick re-baseline during an active session (spec §3.5).
-    if (this._phase === 'prescription') {
+    if (this._phase === 'prescription' && this._state !== 'CLOSING' && this._state !== 'COMPLETE') {
       const cadence = this.config.rebaseline_interval_sec ?? 300;
       if (this.sessionDuration - this._lastRebaselineAt >= cadence) {
         this._requestQuickRebaseline('periodic cadence');
@@ -298,145 +366,375 @@ export class PolicyEngine {
     });
   }
 
+  // --- What the person is told, and holding ---
+
+  /** Parts that are being measured right now and were measured in the baseline. */
+  _measuredParts(V) {
+    return REGIMES.filter((r) => V?.[r.toLowerCase()] != null &&
+      (!this._baselineStats || this._baselineStats[r]?.mean != null));
+  }
+
+  _setHold(reason) {
+    if (this._holdReason === reason) return;
+    this._holdReason = reason;
+    this.bus.publish('Aetheria_State', { type: 'hold', reason, message: this._line() });
+  }
+
+  /** Carrying on after a strap or headband stayed quiet. */
+  _setWithout(which) {
+    if (this._without === which) return;
+    this._without = which;
+    if (which) this.bus.publish('Aetheria_State', { type: 'hold', reason: `without ${which}`, message: this._line() });
+  }
+
+  /** One plain line for the screen, or null when there is nothing to say. */
+  _line() {
+    const sensors = this._latestFeatures?.sensors, noisy = sensors?.headband === 'noisy';
+    switch (this._holdReason) {
+      case 'waiting': return noisy && sensors.strap === 'off'
+        ? 'Waiting for a signal. The headband hears only noise. Check that it sits on your forehead, and relax your brow and jaw.'
+        : 'Waiting for a signal. The strap needs half a minute of heartbeats. The headband needs to touch your forehead.';
+      case 'steady': return `${this._without ? `${this._withoutWords().what} ` : ''}${this._steadyWords().line}`;
+      case 'strap':
+        if (sensors?.strap === 'unclear') return 'The heartbeat signal is not clear. Holding until it is. Wet the pads and check the fit.';
+        if (sensors && sensors.strap !== 'off') return 'The chest strap is back. Holding for half a minute while it reads your heartbeat.';
+        return 'The chest strap has gone quiet. Holding until it is back. Wet the pads and check the fit.';
+      case 'headband': return noisy
+        ? 'The headband signal is too noisy to read. Holding until it clears. Relax your forehead and jaw, and check the fit.'
+        : 'The headband is not touching. Holding until it is back. Check the fit.';
+      case 'both': {
+        if (!sensors || (sensors.strap === 'off' && sensors.headband === 'off')) return 'The strap and the headband have gone quiet. Holding until they are back.';
+        const strap = sensors.strap === 'off' ? 'The chest strap has gone quiet' : 'The heartbeat is not clear yet';
+        const band = noisy ? 'the headband signal is too noisy to read' : sensors.headband === 'off' ? 'the headband has gone quiet' : 'the headband is not touching';
+        return `${strap} and ${band}. Holding until both are back.`;
+      }
+      case 'listening': return 'Listening again. Holding for a moment.';
+    }
+    if (this._state === 'CLOSING') return 'Closing. Stay as you are.';
+    if (this._without) {
+      const { what, next } = this._withoutWords();
+      return `${what} ${next}`;
+    }
+    if (this.sessionDuration < this._gentleUntil) return 'Your start kept changing, so this begins gently. Check that the strap and headband sit well.';
+    return null;
+  }
+
+  /** What happened to the strap or headband this session is carrying on without, and what now. */
+  _withoutWords() {
+    const strap = this._without === 'strap', name = strap ? 'chest strap' : 'headband', lost = this._lost[this._without];
+    const next = strap ? 'Carrying on with the headband alone.' : 'Carrying on with the chest strap alone.';
+    if (lost.times > 1) return { what: `The ${name} keeps coming and going.`, next };
+    if (!lost.now) return { what: `The ${name} is back.`, next: 'It joins in again in a moment.' };
+    if (strap) return { what: 'Still no clear heartbeat.', next };
+    return { what: `The headband ${this._latestFeatures?.sensors?.headband === 'noisy' ? 'signal is still too noisy' : 'is still not touching'}.`, next };
+  }
+
+  /** Why no tone is needed: a line for the screen, and the reason if the session ends like this. */
+  _steadyWords() {
+    const last = this._looks[this._looks.length - 1];
+    if (this._override === CLASSIFICATIONS.REGULATED_ACTIVE) {
+      return { line: 'Holding, no tone, as you chose.', end: 'Fifteen minutes done, held as you chose' };
+    }
+    if (this._without) {
+      // Only some of the body is measured now, so say no more than that.
+      return { line: 'What is measured now needs no tone. Holding.', end: 'Fifteen minutes done' };
+    }
+    if (this._classification === CLASSIFICATIONS.MIXED) {
+      return this._lastLook
+        ? { line: 'Every part was high at the last look. Holding, no tone needed.', end: 'Fifteen minutes done' }
+        : { line: 'Every part was already high at your start. Holding, no tone needed.', end: 'Every part was already high at the start' };
+    }
+    if (this._looks.every(isCalm)) {
+      return {
+        line: 'You are already steady. Holding, no tone needed.',
+        end: this._frequencyHistory.length > 1 ? 'Steady on your own by the end' : 'Steady on your own for the whole session',
+      };
+    }
+    if (isCalm(last)) return { line: 'You are steady now. Holding, no tone needed.', end: 'Steady on your own by the end' };
+    return { line: 'Holding for now, no tone.', end: 'Fifteen minutes done' };
+  }
+
+  /**
+   * The scores as this session uses them: without the parts of a strap or headband it is carrying
+   * on without, even while they flicker back for a moment.
+   */
+  _view(V, without = this._without) {
+    if (!V || !without) return V;
+    const v = { ...V, triunePLV: null, harmonicLock: null };
+    for (const r of PARTS_OF[without]) v[r.toLowerCase()] = null;
+    const here = REGIMES.filter((r) => v[r.toLowerCase()] != null);
+    if (without === 'headband') {
+      v.triunePLV = V.plvGH ?? null;
+      v.harmonicLock = V.harmonicLock ?? null;
+      if (v.triunePLV === null) return { ...v, tcs: null };
+    }
+    v.tcs = computeTCS(v, this.config.tcs_weights).tcs;
+    v.parts = here.length;
+    here.sort((a, b) => v[a.toLowerCase()] - v[b.toLowerCase()]);
+    v.lead = here[here.length - 1] ?? 'NONE';
+    v.deficit = here.length > 1 && v[here[1].toLowerCase()] - v[here[0].toLowerCase()] > 0.15 ? here[0] : 'NONE';
+    return v;
+  }
+
+  /**
+   * A strap or headband that was there at the start and has gone quiet: make no new choices until
+   * it is back. After two minutes of waiting, carry on with the parts that are still measured. The
+   * waits add up, so a strap that keeps coming and going cannot hold the whole session still.
+   * @param {object} V - scores as measured  @param {number} dt - seconds since the last look
+   * @returns {boolean} true while holding
+   */
+  _holdForQuiet(V, dt) {
+    const had = Object.keys(PARTS_OF).filter((s) => PARTS_OF[s].some((r) => this._baselineStats?.[r]?.mean != null));
+    const isGone = (s) => PARTS_OF[s].some((r) => this._baselineStats[r]?.mean != null && V?.[r.toLowerCase()] == null);
+    const gone = had.filter(isGone), here = had.filter((s) => !gone.includes(s));
+    for (const s of had) {
+      const l = this._lost[s], now = gone.includes(s);
+      if (now) { l.sec += dt; if (!l.now) l.times++; }
+      l.now = now;
+    }
+    // A strap that is back needs half a minute before it is measured again. That is not silence.
+    const sensors = this._latestFeatures?.sensors, back = (had.includes('strap') && ['waiting', 'good'].includes(sensors?.strap)) || (had.includes('headband') && sensors?.headband === 'good');
+    this._nothing = here.length ? Math.max(0, this._nothing - dt / 2) : this._nothing + (back ? 0 : dt);
+    const well = gone.length === 0 && V?.tcs != null;
+    this._wellFor = well ? this._wellFor + dt : 0;
+
+    if (this._without) {
+      if (this._wellFor >= this._trustAfter) {
+        // It has stayed. If it goes again it has to stay twice as long next time.
+        this._trustAfter *= 2;
+        this._waited = 0;
+        this._lost[this._without].times = 0;
+        this._setWithout(null);
+      } else if (this._view(V)?.tcs != null) {
+        return this._carryOn();
+      }
+    }
+
+    if (well) {
+      this._waited = Math.max(0, this._waited - dt / 2);
+      return this._carryOn();
+    }
+
+    this._waited += dt;
+    const patience = this.config.quiet_hold_sec ?? 120, enough = this._waited >= patience;
+    if (enough && had.length > 1 && here.length) {
+      // Carry on without it. No tone is chosen for a part that is not measured.
+      const without = gone[0] ?? (this._lost.strap.sec >= this._lost.headband.sec ? 'strap' : 'headband');
+      if (this._view(V, without).tcs != null) {
+        this._carryOn();
+        this._setWithout(without);
+        if (PARTS_OF[without].includes(this._targetRegime)) {
+          this._targetRegime = null;
+          if (this._state !== 'ASSESS') this._transition('ASSESS', `No steady signal from the ${without} after ${patience}s, carrying on with the rest`);
+        }
+        return false;
+      }
+    }
+
+    this._setWithout(null);
+    this._setHold(gone.length > 1 ? 'both' : gone[0] ?? 'listening');
+    this._quietSince = here.length ? null : this._quietSince ?? this.sessionDuration;
+    // Only silence ends a session: two minutes of it in all. Carrying on without one of the two has used up the waiting
+    // for that one, the other gets its own two minutes.
+    if (!here.length && !back && this._nothing >= patience && this.sessionDuration >= this._earliestClose()) {
+      const silent = this._quietSince !== null && this.sessionDuration - this._quietSince >= patience - 2 && sensors?.strap !== 'unclear';
+      this._enterClosing(silent ? 'No signal for two minutes' : 'No steady signal');
+      return true;
+    }
+    return !this._endIfDue(V);
+  }
+
+  /** Not holding (any more). */
+  _carryOn() {
+    this._quietSince = null;
+    if (['strap', 'headband', 'both', 'listening'].includes(this._holdReason)) this._setHold(null);
+    return false;
+  }
+
+  /**
+   * The total is made of the parts that are measured. When that set changes, the old totals are a
+   * different thing: judging the new ones against them would call a lost strap a great success.
+   * So the tone starts being judged afresh, against the start of these same parts.
+   */
+  _noticeParts(V) {
+    if (V?.tcs == null) return;
+    const parts = REGIMES.filter((r) => V[r.toLowerCase()] != null).map((r) => r.toLowerCase());
+    const key = parts.join(), before = this._partsKey;
+    this._partsKey = key;
+    if (!before || before === key) return;
+    this._tcsHistory = [];
+    this._tcsAtEntry = this._tcsMaxInState = V.tcs;
+    this._entryVector = { ...V };
+    this._prescriptionPeaks = [];
+    this._sessionMaxTcs = 0;
+    this._goalSustainStart = null;
+    this._tcsSamples = [];
+    const starts = this._baselineCoherenceSamples
+      .filter((s) => parts.every((k) => s[k] != null))
+      .map((s) => computeTCS({
+        ...Object.fromEntries(parts.map((k) => [k, s[k]])),
+        triunePLV: parts.length > 1 ? s.triunePLV : null, harmonicLock: parts.length > 1 ? s.harm : null,
+      }, this.config.tcs_weights).tcs);
+    const known = starts.length >= 10;
+    this._baselineTcsMean = known ? mean(starts) : null;
+    this._baselineTcsStd = known ? Math.max(std(starts), this.config.baseline_tcs_std_floor ?? 3.0) : null;
+    console.log(`Policy: now judging ${key} (was ${before})`);
+  }
+
+  /** Runs the end-of-session checks from inside a hold. True when the session is closing. */
+  _endIfDue(V) { return this._checkTermination(V || { tcs: null }); }
+
   // Quick re-baseline: samples a 30s window *without* pausing prescription,
-  // then re-classifies. Classification may change mid-session (spec §3.5).
+  // then re-classifies. Classification may change mid-session (spec §3.5), unless
+  // the person has set it.
   _requestQuickRebaseline(reason) {
-    if (this._quickRebaselineInFlight) return;
-    this._quickRebaselineInFlight = true;
+    if (this._rebase) return;
     this._lastRebaselineAt = this.sessionDuration;
-    const window = this.config.rebaseline_quick_duration_sec ?? 30;
-    const startT = this.sessionDuration;
-    const prevPhase = this._phase;
+    this._rebase = { since: this.sessionDuration, samples: [], phase: this._phase };
     this._phase = 'quick_rebaseline';
     this._publishPhase();
-    console.log(`Policy: quick re-baseline (${window}s) — ${reason}`);
+    console.log(`Policy: quick re-baseline — ${reason}`);
+  }
 
-    setTimeout(() => {
-      const endT = this.sessionDuration;
-      // Build a stats object from the most recent window of coherence samples
-      // we already have buffered on the engine.
-      const window30 = this._baselineCoherenceSamples; // this buffer only fills during 'baseline'
-      // For quick re-baseline we draw from the rolling buffers on live streams:
-      const coh = [];
-      // Use last `window` seconds of rollingGutSamples + _latestCoherence snapshots —
-      // simpler: accumulate a transient buffer over the window.
-      // (We scan the tcs buffer; it's sampled 1 Hz with full coherence fields absent,
-      //  so for the classifier we fall back to the last snapshot + variance from rolling GUT.)
-      const rolling = this._rollingGutSamples.filter(s => s.t >= startT && s.t <= endT);
-      const meanGut = rolling.length ? rolling.reduce((a,s)=>a+s.gut,0)/rolling.length : null;
-      // Re-classify only if we have enough data; otherwise keep prior label.
-      if (rolling.length >= 10 && this._baselineStats) {
-        const prev = this._classification;
-        // Lightweight re-classification: replace GUT stats with this window's rolling values,
-        // keep HEART/HEAD baseline as reference (they're slower-moving).
-        const updated = {
-          ...this._baselineStats,
-          GUT: {
-            mean: +meanGut.toFixed(3),
-            sd: +Math.sqrt(rolling.reduce((a,s)=>a+(s.gut-meanGut)**2,0)/rolling.length).toFixed(3),
-          },
-        };
-        const newClass = classify(updated, this.config.classifier);
-        if (newClass !== prev) {
-          console.log(`Policy: classification shifted ${prev} → ${newClass} after quick re-baseline`);
-          this._classification = newClass;
-          this.bus.publish('Aetheria_State', {
-            type: 'classification_shift',
-            from: prev, to: newClass,
-            updated_baseline_GUT: updated.GUT,
-          });
-        }
-      }
-      this._phase = prevPhase;
-      this._publishPhase();
-      this._quickRebaselineInFlight = false;
-    }, (this.config.rebaseline_quick_duration_sec ?? 30) * 1000);
+  _finishQuickRebaseline() {
+    const { samples, phase } = this._rebase;
+    this._rebase = null;
+    this._phase = phase;
+    this._publishPhase();
+    if (!this._baselineStats || samples.length < 20) return;
+    // Every part as it stands now, on the same scale as the start.
+    const now = summarizeBaseline(samples, [], [], {});
+    // A strap or headband put on after the start joins in from here.
+    for (const r of REGIMES) if (this._baselineStats[r]?.mean == null && now[r].n >= 20) this._baselineStats[r] = now[r];
+    if (this._override) { this._lastLook = now; return; } // the choice stands, the picture is kept up to date
+    now.spin_strength_peak = this._spinCurrent;
+    const prev = this._classification, next = classify(now, this.config.classifier);
+    if (!this._without) this._looks.push(next); // half a look cannot say someone is steady
+    this._lastLook = now;
+    // "Unstable" is about the start. Mid-session, moving numbers are what a session is for.
+    if (next === prev || next === CLASSIFICATIONS.UNSTABLE) return;
+    console.log(`Policy: classification shifted ${prev} → ${next} after quick re-baseline`);
+    this._classification = next;
+    this.bus.publish('Aetheria_State', { type: 'classification_shift', from: prev, to: next, updated: { GUT: now.GUT, HEART: now.HEART, HEAD: now.HEAD } });
   }
 
   // --- State handlers ---
 
-  _tickStartup() {
-    // Check if sensors are streaming (we have coherence data)
-    if (this._latestCoherence) {
+  _tickStartup(V) {
+    // Wait until at least one part is really measured.
+    if (V && REGIMES.some((r) => V[r.toLowerCase()] != null)) {
       const target = this.config.baseline_duration_sec || 90;
       this._phase = 'baseline';
+      this._baselineStart = performance.now() / 1000;
+      this._heardAny = true;
+      this._heardAt = this.sessionDuration;
+      this._setHold(null);
       this._publishPhase();
       this._transition('BASELINE', `Sensors active, capturing baseline (${target}s)`);
+      return;
     }
+    if (this.stateDuration >= 5) this._setHold('waiting');
+    this._endWithoutStart();
   }
 
-  _tickBaseline(V, features, duration) {
-    const target = this.config.baseline_duration_sec || 90;
-    const minDur = this.config.baseline_min_sec ?? 60;
-    const maxDur = this.config.baseline_max_sec ?? 120;
-    const extSec = this.config.baseline_extension_sec ?? 30;
+  /** Fifteen minutes and still no start: stop, and say why. */
+  _endWithoutStart() {
+    const s = this._latestFeatures?.sensors; // heartbeats or a live headband, also when they are not clear enough to measure
+    if (s && (s.strap !== 'off' || ['good', 'noisy'].includes(s.headband))) this._heardAt = this.sessionDuration;
+    if (this.sessionDuration < this._earliestClose()) return false;
+    const silent = this.sessionDuration - this._heardAt >= (this.config.quiet_hold_sec ?? 120) - 2;
+    this._endWithoutSignal(!this._heardAny ? 'No signal from any sensor' : silent ? 'No signal for two minutes' : 'No steady signal');
+    return true;
+  }
+
+  /** Seconds from the start of the baseline at which it is judged: 90, then 120, then 150. */
+  _baselineTarget() {
+    const target = Math.min(this.config.baseline_duration_sec || 90, this.config.baseline_max_sec ?? 120);
+    return target + this._baselineExtensionsUsed * (this.config.baseline_extension_sec ?? 30);
+  }
+
+  _tickBaseline(V, features, dt = 1) {
     const maxExt = this.config.baseline_max_extensions ?? 2;
+    const elapsed = performance.now() / 1000 - this._baselineStart;
+
+    // Nothing measured any more: there is no start to learn. Wait and begin again.
+    if (!V || !REGIMES.some((r) => V[r.toLowerCase()] != null)) {
+      if (this._quietSince === null) this._quietSince = this.sessionDuration;
+      this._baselineStart += dt; // the start waits, and keeps what it has heard so far
+      if (this._endWithoutStart()) return;
+      if (this.sessionDuration - this._quietSince >= 3) this._setHold('waiting');
+      if (this.sessionDuration - this._quietSince >= 60) {
+        this._quietSince = null;
+        this._baselineFeatures = []; this._baselineTcsSamples = []; this._baselineTotals = [];
+        this._baselineCoherenceSamples = []; this._baselineBcsSamples = [];
+        this._baselineExtensionsUsed = 0;
+        this._phase = 'idle';
+        this._publishPhase();
+        this._transition('STARTUP', 'Signal lost during the baseline');
+        this._setHold('waiting');
+      }
+      return;
+    }
+    this._quietSince = null;
+    this._heardAt = this.sessionDuration;
+    this._setHold(null);
 
     // Collect features during baseline
-    if (features) {
-      this._baselineFeatures.push(features);
-    }
+    if (features) this._baselineFeatures.push(features);
     // Calibrated 2026-04-17 after session analysis: TCS stats drive the relative "low peak" threshold.
-    if (V && isFinite(V.tcs)) {
-      this._baselineTcsSamples.push(V.tcs);
+    if (V.tcs != null && V.settled !== false) this._baselineTcsSamples.push(V.tcs);
+
+    if (elapsed < this._baselineTarget() || this._baselineFeatures.length < 10) return;
+
+    // Judge the last 90 seconds, so an early wobble that has settled does not count for ever.
+    const stats = this._baselineSummary(this.config.baseline_duration_sec || 90);
+    const classification = classify(stats, this.config.classifier);
+    const listening = REGIMES.some((r) => V[r.toLowerCase()] != null && stats[r].n < 20); // a part that joined late
+    if ((classification === CLASSIFICATIONS.UNSTABLE || listening) && this._baselineExtensionsUsed < maxExt) {
+      this._baselineExtensionsUsed++;
+      this.bus.publish('Aetheria_State', {
+        type: 'baseline_extended',
+        extension: this._baselineExtensionsUsed,
+        reason: listening ? 'still listening' : 'high regime variance',
+      });
+      return;
     }
 
-    const reachedTarget = duration >= (target + this._baselineExtensionsUsed * extSec);
-    const hardCap = duration >= maxDur;
-
-    if ((reachedTarget || hardCap) && this._baselineFeatures.length >= 10) {
-      this._calibrateBaseline();
-
-      if (this._classification === CLASSIFICATIONS.UNSTABLE &&
-          this._baselineExtensionsUsed < maxExt && !hardCap) {
-        this._baselineExtensionsUsed++;
-        this._transition('BASELINE',
-          `Baseline unstable (ext ${this._baselineExtensionsUsed}/${maxExt}) — extending ${extSec}s`);
-        this.bus.publish('Aetheria_State', {
-          type: 'baseline_extended',
-          extension: this._baselineExtensionsUsed,
-          reason: 'high regime variance',
-        });
-        return;
-      }
-
-      this._phase = 'prescription';
-      this._baselineEndTime = this.sessionDuration;
-      this._publishPhase();
-      this._transition('ASSESS',
-        `Baseline captured (${this._baselineFeatures.length} samples, ${duration.toFixed(0)}s, ${this._classification || 'unknown'})`);
-    }
+    this._calibrateBaseline(stats, classification);
+    this._phase = 'prescription';
+    this._baselineEndTime = this.sessionDuration;
+    this._lastRebaselineAt = this.sessionDuration;
+    if (classification === CLASSIFICATIONS.UNSTABLE) this._gentleUntil = this.sessionDuration + 60;
+    this._publishPhase();
+    this._transition('ASSESS',
+      `Baseline captured (${this._baselineFeatures.length} samples, ${elapsed.toFixed(0)}s, ${classification})`);
   }
 
-  _calibrateBaseline() {
-    // Build feature history for z-score calibration
-    const history = {
-      hrvCoherence: [], rmssd: [], hfNorm: [],
-      hfPower: [], sd1: [], rsaAmplitude: [],
-      alphaPowerNorm: [], thetaAlphaRatio: [], hbDiff: [], betaPower: []
-    };
+  _baselineSummary(seconds) {
+    const from = this.sessionDuration - seconds;
+    const recent = (list) => list.filter((s) => s.t == null || s.t >= from);
+    return summarizeBaseline(
+      recent(this._baselineCoherenceSamples),
+      recent(this._baselineFeatures.map(f => ({
+        t: f.timestamp != null ? (f.timestamp - this._sessionStart) : null,
+        heart: f.heart, gut: f.gut, head: f.head, resp: f.respiration,
+      }))),
+      recent(this._baselineBcsSamples),
+      { durationSec: +(performance.now() / 1000 - this._baselineStart).toFixed(1) }
+    );
+  }
 
+  _calibrateBaseline(baselineStats, classification) {
+    // The start this person's later scores are compared with. It never changes the scores.
+    const history = { rhythm: [], rsaAmplitude: [], alphaAbove: [], thetaAbove: [], betaAbove: [] };
     for (const f of this._baselineFeatures) {
-      if (f.heart) {
-        if (f.heart.hrvCoherence != null) history.hrvCoherence.push(f.heart.hrvCoherence);
-        if (f.heart.rmssd != null) history.rmssd.push(f.heart.rmssd);
-        if (f.heart.hfNorm != null) history.hfNorm.push(f.heart.hfNorm);
-      }
-      if (f.gut) {
-        if (f.gut.hfPower != null) history.hfPower.push(f.gut.hfPower);
-        if (f.gut.sd1 != null) history.sd1.push(f.gut.sd1);
-        if (f.gut.rsaAmplitude != null) history.rsaAmplitude.push(f.gut.rsaAmplitude);
-      }
-      if (f.head) {
-        if (f.head.alphaPowerNorm != null) history.alphaPowerNorm.push(f.head.alphaPowerNorm);
-        if (f.head.thetaAlphaRatio != null) history.thetaAlphaRatio.push(f.head.thetaAlphaRatio);
-        if (f.head.hbDiff != null) history.hbDiff.push(f.head.hbDiff);
-        if (f.head.betaPower != null) history.betaPower.push(f.head.betaPower);
+      if (f.heart?.rhythm != null && f.heart.settled !== false) history.rhythm.push(f.heart.rhythm);
+      if (f.gut?.rsaAmplitude != null && f.gut.settled !== false) history.rsaAmplitude.push(f.gut.rsaAmplitude);
+      if (f.head?.alphaAbove != null && f.head.settled !== false) {
+        for (const k of ['alphaAbove', 'thetaAbove', 'betaAbove']) history[k].push(f.head[k]);
       }
     }
-
-    // Calibrate the coherence engine's z-scorers
-    this.bus.publish('Aetheria_State', { type: 'calibrate_baseline', history });
+    this.bus.publish('Aetheria_State', { type: 'calibrate_baseline', history, totals: this._baselineTotals });
 
     // Calibrated 2026-04-17 after session analysis: compute per-session TCS baseline stats (std floor prevents hair-trigger on unusually quiet baselines).
     if (this._baselineTcsSamples.length >= 10) {
@@ -448,6 +746,8 @@ export class PolicyEngine {
       this._baselineTcsPeakRate = this._computeBaselinePeakRate(this._baselineTcsSamples);
       console.log(`Policy: baseline TCS μ=${this._baselineTcsMean.toFixed(1)} σ=${this._baselineTcsStd.toFixed(1)} max=${this._baselineTcsMax.toFixed(1)} range=${this._baselineTcsRange.toFixed(1)} peak_rate=${this._baselineTcsPeakRate.toFixed(1)}/min (n=${this._baselineTcsSamples.length})`);
     }
+
+    this._partsKey = REGIMES.filter((r) => baselineStats[r].mean !== null).map((r) => r.toLowerCase()).join();
 
     // Sustaining-mode detection: is baseline BCS already unified? Uses the
     // same full-quality filter as CLOSE_ON_UNIFIED_COHERENCE so the two rules
@@ -475,19 +775,10 @@ export class PolicyEngine {
     this._cursor.reset(initialDirection);
 
     // Per-regime stats + spin_strength + classification (spec §3.1, §3.2).
-    const baselineStats = summarizeBaseline(
-      this._baselineCoherenceSamples,
-      this._baselineFeatures.map(f => ({
-        t: f.timestamp != null ? (f.timestamp - this._sessionStart) : null,
-        heart: f.heart, gut: f.gut, head: f.head, resp: f.respiration,
-      })),
-      this._baselineBcsSamples,
-      { durationSec: this.stateDuration }
-    );
-    const classification = classify(baselineStats, this.config.classifier);
     baselineStats.classification = classification;
     this._baselineStats = baselineStats;
-    this._classification = classification;
+    this._classification = this._override ?? classification;
+    this._looks = [classification];
     // Seed the post-baseline spin tracker with the baseline peak so the
     // maintenance protocol can observe the natural decline.
     this._spinPeakSinceBaseline = baselineStats.spin_strength_peak || 0;
@@ -511,6 +802,7 @@ export class PolicyEngine {
 
   _tickAssess(V) {
     if (!V) return;
+    if (this._checkTermination(V)) return;
 
     let pick = null;
 
@@ -536,7 +828,16 @@ export class PolicyEngine {
         at: this.sessionDuration,
       });
       if (!escalation) {
-        // HEAD exhausted with no viable next step — enter CLOSING directly.
+        // Exhausted with no viable next step. A session is at least 15 minutes, so before that the
+        // lowest other part takes over; after that, enter CLOSING directly.
+        if (this.sessionDuration < this._earliestClose()) {
+          const others = this._measuredParts(V).filter((r) => r !== fromRegime);
+          const next = others.sort((a, b) => V[a.toLowerCase()] - V[b.toLowerCase()])[0] || fromRegime;
+          this._switchTargetRegime(next);
+          this._restartRegime();
+          this._applyPick(deficitProtocol({ ...ctx, targetRegime: next, anyLevel: true }), 'escalation');
+          return;
+        }
         this._enterClosing(`${fromRegime} exhausted after ${this._targetRegimeAttempts} attempts (peaks: ${this._targetRegimePeaks.map(p => p.toFixed(0)).join(', ')})`);
         return;
       }
@@ -553,17 +854,25 @@ export class PolicyEngine {
 
     const ctx = useBaseline && this._classification ? this._buildProtocolCtx(V) : null;
     if (ctx && useTargeted) {
-      pick = runProtocol(ctx);
+      // A start that stayed unsteady still gets a gentle tone for its lowest part, not silence.
+      const unsteady = this._classification === CLASSIFICATIONS.UNSTABLE;
+      pick = unsteady ? deficitProtocol({ ...ctx, anyLevel: true }) : runProtocol(ctx);
+      if (!pick && this._classification === CLASSIFICATIONS.MIXED && this._lastLook) {
+        // All was high at the start. If a part has dropped since, that is the one to work on.
+        pick = deficitProtocol({ ...ctx, baseline: this._lastLook, targetRegime: undefined });
+        if (pick) this._switchTargetRegime(pick.target_regime);
+      }
       if (!pick) {
-        // Maintenance declined — let the user's own regulation continue.
-        // Stay in ASSESS; the tick loop will retry next second.
+        // Nothing to add: let the person's own regulation continue, say so, and fade out the last
+        // tone. Stay in ASSESS; the tick loop asks again every second.
+        this._restQuietly(V);
         return;
       }
     } else if (ctx && !useTargeted) {
       // Baseline gating on, targeted selection off — protocol runs but
       // without regime caching (legacy behavior of yesterday's build).
       pick = runProtocol({ ...ctx, targetRegime: undefined });
-      if (!pick) return;
+      if (!pick) { this._restQuietly(V); return; }
     } else if (this._frequencyHistory.length === 0) {
       const freq = selectFirstFrequency(V, this.library, this._cursor);
       pick = {
@@ -603,7 +912,25 @@ export class PolicyEngine {
     this._applyPick(pick, 'protocol');
   }
 
+  /** No tone needed: fade out whatever plays and say so. */
+  _restQuietly(V) {
+    // Someone who was high and has dropped is looked at now, not up to five minutes later.
+    const then = this._lastLook ?? this._baselineStats;
+    const dropped = this._measuredParts(V).some((r) => then?.[r]?.mean > 0.7 && V[r.toLowerCase()] < 0.5);
+    this._lowFor = dropped ? this._lowFor + 1 : 0;
+    if (this._lowFor >= 30) {
+      this._lowFor = 0;
+      this._requestQuickRebaseline('a part that was high has dropped');
+    }
+    if (this._currentFrequency && this._holdReason !== 'steady') {
+      this.bus.publish('Aetheria_Prescription', { action: 'stop' });
+      this._currentFrequency = null;
+    }
+    this._setHold('steady');
+  }
+
   _applyPick(pick, source) {
+    this._setHold(null);
     this._currentFrequency = pick.freq;
     this._currentRationale = pick.rationale;
     this._frequencyHistory.push(pick.freq);
@@ -638,6 +965,10 @@ export class PolicyEngine {
       }
     }
     this._targetRegime = newRegime;
+    this._restartRegime();
+  }
+
+  _restartRegime() {
     this._targetRegimeAttempts = 0;
     this._targetRegimePeaks = [];
     this._targetRegimeCoherencePeaks = [];
@@ -699,6 +1030,7 @@ export class PolicyEngine {
       coherence: V,
       history: this._frequencyHistory,
       library: this.library,
+      measured: this._measuredParts(V),
       spin: {
         current: this._spinCurrent,
         peakSinceBaseline: this._spinPeakSinceBaseline,
@@ -734,6 +1066,7 @@ export class PolicyEngine {
         } : null,
       });
       this._firstPrescriptionFired = true;
+      this._toneStart = this.sessionDuration;
     }
 
     // Initialize ENTRAIN tracking
@@ -743,7 +1076,7 @@ export class PolicyEngine {
     this._entryVector = V ? { ...V } : null;
     // Target-regime coherence peak + mean trackers (0-1 scale), reset each prescription.
     const regimeKey = this._targetRegime ? this._targetRegime.toLowerCase() : null;
-    this._regimeCoherenceMaxInState = (V && regimeKey && isFinite(V[regimeKey])) ? V[regimeKey] : 0;
+    this._regimeCoherenceMaxInState = (V && regimeKey && V[regimeKey] != null) ? V[regimeKey] : 0;
     this._regimeCoherenceSumInState = 0;
     this._regimeCoherenceCountInState = 0;
     // Fresh prescription: reset slope-veto budget (at most one veto per prescription).
@@ -756,7 +1089,7 @@ export class PolicyEngine {
   }
 
   _tickEntrain(V, F, duration) {
-    if (!V) return;
+    if (!V || V.tcs == null) return;
 
     // Calibrated 2026-04-17 after session analysis: extend to 45s on HOLD/veto extensions and on all base windows after the first pivot.
     const baseMin = this.config.entrain_min_duration_sec || 30;
@@ -772,7 +1105,7 @@ export class PolicyEngine {
     if (this._targetRegime) {
       const key = this._targetRegime.toLowerCase();
       const v = V[key];
-      if (isFinite(v)) {
+      if (v != null && isFinite(v)) {
         if (v > this._regimeCoherenceMaxInState) this._regimeCoherenceMaxInState = v;
         this._regimeCoherenceSumInState += v;
         this._regimeCoherenceCountInState++;
@@ -803,12 +1136,17 @@ export class PolicyEngine {
   }
 
   _tickEvaluate(V) {
-    if (!V) return;
+    if (!V || V.tcs == null) return;
+
+    // Someone who arrived calm and steady gets gentle tones, each left alone for its full three
+    // minutes. Their total is high and flat all the time, which would otherwise move on every time.
+    const leaveAlone = this._classification === CLASSIFICATIONS.REGULATED_STABLE &&
+      this.sessionDuration - this._toneStart < (this.config.entrain_max_duration_sec || 180);
 
     // v1.2: check if the arousal anchor has queued a sustained direction flip
     const newDirection = this._arousal.consumePendingFlip();
-    if (newDirection) {
-      onDirectionFlip(newDirection, this._cursor);
+    if (newDirection) onDirectionFlip(newDirection, this._cursor);
+    if (newDirection && !leaveAlone) {
       this._transition('ASSESS', `Cascade flipped to ${newDirection} based on sustained drift`);
       this._lastHint = 'PIVOT';
       return;
@@ -830,6 +1168,17 @@ export class PolicyEngine {
       baselineBcsUnified: this._baselineBcsUnified,
       slopeVetoAvailable: !this._slopeVetoUsed
     }, this.config);
+
+    // Someone who arrived calm gets one completion tone, not one that never leaves.
+    if (result.decision === 'HOLD' && this._classification === CLASSIFICATIONS.REGULATED_ACTIVE &&
+        this.sessionDuration - this._toneStart >= (this.config.entrain_max_duration_sec || 180)) {
+      result.decision = 'ADVANCE';
+      result.reason = 'Completion tone done, your own steadiness carries on';
+    }
+    if (leaveAlone && result.decision !== 'HOLD') {
+      result.decision = 'HOLD';
+      result.reason = 'Calm and steady: this tone is left alone';
+    }
 
     this._lastHint = result.decision;
 
@@ -874,32 +1223,28 @@ export class PolicyEngine {
   }
 
   _tickClosing(V, duration) {
-    if (!V) return;
-
     const minHug = this.config.hug_min_duration_sec || 45;
+    const maxHug = this.config.hug_max_duration_sec ?? 180;
     const graceSec = this.config.hug_peak_lost_grace_sec || 3;
 
-    // Track peak during closing
-    if (V.tcs >= this._hugPeakTcs) {
+    // Track peak during closing. No reading counts as the peak being lost.
+    if (V?.tcs != null && V.tcs >= this._hugPeakTcs) {
       this._hugPeakTcs = V.tcs;
       this._hugPeakLostSince = null;
-    } else {
-      // Below peak
-      if (this._hugPeakLostSince === null) {
-        this._hugPeakLostSince = performance.now() / 1000;
-      }
+    } else if (this._hugPeakLostSince === null) {
+      this._hugPeakLostSince = performance.now() / 1000;
     }
 
-    // End hug after minimum floor + peak lost for grace period
+    // End hug after minimum floor + peak lost for grace period, or after three minutes.
     const peakLostDuration = this._hugPeakLostSince
       ? (performance.now() / 1000 - this._hugPeakLostSince)
       : 0;
 
-    if (duration >= minHug && peakLostDuration >= graceSec) {
+    if ((duration >= minHug && peakLostDuration >= graceSec) || duration >= maxHug) {
       // Play the heartbeat end-signature
       this.bus.publish('Aetheria_Prescription', { action: 'heartbeat' });
       this._transition('COMPLETE', `Hug complete. Peak TCS: ${this._hugPeakTcs.toFixed(0)}, held for ${duration.toFixed(0)}s`);
-      this._finish();
+      this._finish(this._closeReason);
     }
   }
 
@@ -1012,6 +1357,11 @@ export class PolicyEngine {
     const floor = ratio * trailingMax;
     if (!recent.every(p => p >= floor)) return false;
 
+    // A peak is one second. Held means the last two minutes, as a whole, are above the start as well, and are a real
+    // level: plain noise stays near the bottom of the scale.
+    const lately = this._tcsSamples.filter((s) => s.t > this.sessionDuration - 120).map((s) => s.tcs);
+    if (lately.length >= 60 && mean(lately) <= Math.max(significantPeak, this.config.held_min_tcs ?? 30)) return false;
+
     const recentStr = recent.map(p => p.toFixed(1)).join(', ');
     if (this.sessionDuration < minDur && this._baselineBcsUnified) {
       const saved = minDur - this.sessionDuration;
@@ -1046,6 +1396,9 @@ export class PolicyEngine {
     return this.sessionDuration >= this._regimeProtocol().min;
   }
 
+  /** No session ends by itself before this. */
+  _earliestClose() { return this.config.session_min_duration_sec ?? 900; }
+
   _checkTermination(V) {
     // Minimum-dose floor (multi-app update): the time cap and goal-reached
     // closers are gated behind the target regime's protocol. A non-converging
@@ -1057,7 +1410,9 @@ export class PolicyEngine {
     const goalSustain = this.config.goal_sustain_duration_sec || 60;
 
     // Cap: the non-converging "proper dose reached" endpoint (regime optimal).
-    if (this.sessionDuration >= maxDuration) {
+    // The closing hug can take three minutes and the last heartbeats eight seconds. They belong to
+    // the same dose, so closing starts early enough for the whole session to end on time.
+    if (this.sessionDuration >= maxDuration - (this.config.hug_max_duration_sec ?? 180) - 10) {
       console.warn(`[policy] duration cap fired at ${maxDuration}s (${this._targetRegime || 'no-regime'} protocol optimal) — session did not converge; closing at full dose.`);
       this._enterClosing(`Protocol optimal reached (${this._targetRegime || 'session'} ${maxDuration}s) — full dose delivered`);
       return true;
@@ -1073,6 +1428,12 @@ export class PolicyEngine {
       }
     } else {
       this._goalSustainStart = null;
+    }
+
+    // No tone needed: 15 minutes is enough.
+    if (this._holdReason === 'steady' && this.sessionDuration >= this._earliestClose()) {
+      this._enterClosing(this._steadyWords().end);
+      return true;
     }
 
     return false;
@@ -1163,10 +1524,21 @@ export class PolicyEngine {
 
     // Closing selection: targeted-selection spec §4.5 chooses by whether the
     // targeted deficit was engaged and improved. Fallback = lead-regime root-9.
-    const V = this._latestCoherence;
+    const V = this._view(this._latestCoherence);
     const useTargeted = this.config.use_targeted_selection !== false;
     let closingFreq = null;
-    if (useTargeted && this._targetRegime && this._baselineStats) {
+    const measured = this._measuredParts(V);
+    if (measured.length === 0) {
+      // Nothing is measured, so no tone is chosen "for you". Fade out and finish.
+      this._closeReason = reason;
+      this._setHold(null);
+      this.bus.publish('Aetheria_Prescription', { action: 'stop' });
+      this._currentFrequency = null;
+      this._transition('COMPLETE', `${reason}. No signal, so no closing tone`);
+      this._finish(reason);
+      return;
+    }
+    if (useTargeted && measured.includes(this._targetRegime) && this._baselineStats) {
       closingFreq = selectClosingBridge({
         library: this.library,
         baseline: this._baselineStats,
@@ -1176,7 +1548,7 @@ export class PolicyEngine {
       });
     }
     if (!closingFreq) {
-      const leadRegime = V?.lead || 'HEART';
+      const leadRegime = measured.includes(V.lead) ? V.lead : measured[0];
       const closingFreqs = this.library
         .filter(f => f.regime === leadRegime && f.digital_root === 9)
         .sort((a, b) => a.frequency_hz - b.frequency_hz);
@@ -1200,19 +1572,30 @@ export class PolicyEngine {
 
     this._hugPeakTcs = V?.tcs || 0;
     this._hugPeakLostSince = null;
+    this._closeReason = reason;
+    this._setHold(null);
+    if (this._rebase) this._finishQuickRebaseline();
 
     this._transition('CLOSING', `${reason}. Closing with ${closingFreq.frequency_hz} Hz (${closingFreq.regime} · ${closingFreq.name})`);
   }
 
-  _finish() {
+  /** A session that never got a signal. */
+  _endWithoutSignal(reason = 'No signal from any sensor') {
+    this._setHold(null);
+    this._transition('COMPLETE', reason);
+    this._finish(reason);
+  }
+
+  _finish(reason) {
     if (this._interval) clearInterval(this._interval);
     this._interval = null;
     for (const unsub of this._unsubscribers) unsub();
     this._unsubscribers = [];
 
-    // Stop audio after heartbeat completes
-    setTimeout(() => {
+    // Stop audio after heartbeat completes, then tell the app the session has ended.
+    this._finishTimer = setTimeout(() => {
       this.bus.publish('Aetheria_Prescription', { action: 'stop' });
-    }, 5000);
+      this.bus.publish('Aetheria_State', { type: 'session_complete', reason: reason || 'Session complete', duration: this.sessionDuration });
+    }, 8000);
   }
 }

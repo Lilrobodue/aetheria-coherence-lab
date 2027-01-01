@@ -2,6 +2,8 @@
 // Builds a filtered JSON export for the Aetheria Session Tagger.
 // Pure function — takes the full session JSON, returns the subset per the data contract.
 
+import { usualParts } from './session-report.js';
+
 export const TAGGER_URL = 'https://aetheria-session-tagger.org';
 
 export function buildTaggerExport(fullSessionJSON) {
@@ -17,10 +19,12 @@ export function buildTaggerExport(fullSessionJSON) {
   const durationSeconds = Math.round((endMs - startMs) / 1000);
 
   // TCS stats
-  const tcsValues = coherence.map(c => c.tcs).filter(v => isFinite(v));
-  const peakTcs = tcsValues.length > 0 ? Math.max(...tcsValues) : 0;
+  // null: no reading. Totals made of another number of parts are another scale, so they are left out.
+  const usual = usualParts(coherence);
+  const tcsValues = coherence.filter(c => c.tcs != null && isFinite(c.tcs) && (c.parts ?? 0) === usual).map(c => c.tcs);
+  const peakTcs = tcsValues.length > 0 ? Math.max(...tcsValues) : null;
   const meanTcs = tcsValues.length > 0
-    ? tcsValues.reduce((a, b) => a + b, 0) / tcsValues.length : 0;
+    ? tcsValues.reduce((a, b) => a + b, 0) / tcsValues.length : null;
 
   // BCS stats (null if no BCS stream — older sessions predate v1.3 Phase 7).
   // Calibrated 2026-04-17: null samples (MEMD could not produce a valid
@@ -42,10 +46,10 @@ export function buildTaggerExport(fullSessionJSON) {
     ? phaseTransitionEntry.t : null;
 
   // Harm stats
-  const harmValues = coherence.map(c => c.harm).filter(v => isFinite(v));
+  const harmValues = coherence.map(c => c.harm).filter(v => v != null && isFinite(v));
   const harmOneCount = harmValues.filter(v => v === 1.0).length;
   const harmMean = harmValues.length > 0
-    ? harmValues.reduce((a, b) => a + b, 0) / harmValues.length : 0;
+    ? harmValues.reduce((a, b) => a + b, 0) / harmValues.length : null;
 
   // Cascade flips: state transitions with "flipped" in the reason
   const cascadeFlips = state.filter(
@@ -86,8 +90,11 @@ export function buildTaggerExport(fullSessionJSON) {
     },
 
     summary: {
-      peak_tcs: +peakTcs.toFixed(1),
-      mean_tcs: +meanTcs.toFixed(1),
+      // 1: before chance was taken off and the scale was fixed. 2: 0 is chance, one scale.
+      // Never average or graph the two together.
+      score_version: metadata.scoreVersion ?? 1,
+      peak_tcs: peakTcs === null ? null : +peakTcs.toFixed(1),
+      mean_tcs: meanTcs === null ? null : +meanTcs.toFixed(1),
       peak_bcs: hasBcs ? +peakBcs.toFixed(1) : null,
       mean_bcs: hasBcs ? +meanBcs.toFixed(1) : null,
       bcs_sample_count: sampleCount,
@@ -95,7 +102,7 @@ export function buildTaggerExport(fullSessionJSON) {
       phase_transition_detected: phaseTransitionDetected,
       phase_transition_time_seconds: phaseTransitionTimeSeconds,
       harm_one_count: harmOneCount,
-      harm_mean: +harmMean.toFixed(3),
+      harm_mean: harmMean === null ? null : +harmMean.toFixed(3),
       cascade_flips: cascadeFlips,
       prescriptions_count: prescriptionsCount,
       closing_type: closingType,

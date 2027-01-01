@@ -12,7 +12,8 @@ const SIGNAL_CONFIGS = [
     color: '#00e676',
     windowSec: 60,
     filter: (payload) => payload.rr_ms !== null,
-    extractValue: (payload) => payload.rr_ms
+    extractValue: (payload) => payload.rr_ms,
+    timeOf: (payload) => payload.beat_t // when the beat happened, not when its packet came
   },
   {
     stream: 'Aetheria_EEG',
@@ -28,18 +29,15 @@ const SIGNAL_CONFIGS = [
     title: 'PPG (BVP)',
     color: '#ffab40',
     windowSec: 5,
-    isBatched: true,
-    extractBatch: (payload) => payload.batch
+    extractWindow: (payload) => [payload.batch]
   },
   {
     stream: 'Aetheria_fNIRS',
     title: 'fNIRS HbO / HbR',
     color: '#ff5252',
-    windowSec: 10,
-    extractValue: (payload) => payload.hbO,
-    extraSeries: [
-      { label: 'HbR', color: '#42a5f5', extractValue: (payload) => payload.hbR }
-    ]
+    windowSec: 30, // blood oxygen moves slowly: one wave takes 10 seconds or more
+    extractWindow: (payload) => payload.series ? [payload.series.hbO, payload.series.hbR] : [],
+    extraSeries: [{ label: 'HbR', color: '#42a5f5' }]
   }
 ];
 
@@ -106,8 +104,17 @@ export class SignalPanel {
       this._sampleCounts[countKey] = 0;
 
       const unsub = this.bus.subscribe(config.stream, (payload) => {
+        if (config.extractWindow) {
+          // PPG, fNIRS: each event is a whole window again, so it replaces the line
+          [seriesIdx, ...extraIndices.map((e) => e.idx)].forEach((idx, i) => {
+            const values = config.extractWindow(payload)[i];
+            if (values) plot.setWindow(idx, values, payload.timestamp, 1 / (payload.rate || 64));
+          });
+          this._sampleCounts[countKey]++;
+          return;
+        }
         if (config.isBatched) {
-          // Handle batched data (EEG, PPG)
+          // Handle batched data (EEG)
           const batchData = config.extractBatch(payload);
           const t = payload.timestamp;
 
@@ -122,13 +129,6 @@ export class SignalPanel {
             if (af8 && extraIndices.length > 0) {
               plot.pushBatch(extraIndices[0].idx, af8, t, 1/256);
             }
-          } else if (Array.isArray(batchData)) {
-            // PPG: array of BVP values
-            // Downsample for display: take every 4th sample
-            for (let i = 0; i < batchData.length; i += 4) {
-              plot.pushSample(seriesIdx, batchData[i], t + i / 64);
-            }
-            this._sampleCounts[countKey] += Math.ceil(batchData.length / 4);
           }
           return;
         }
@@ -137,7 +137,7 @@ export class SignalPanel {
         if (config.filter && !config.filter(payload)) return;
         const value = config.extractValue(payload);
         if (value !== undefined && value !== null && isFinite(value)) {
-          plot.pushSample(seriesIdx, value, payload.timestamp);
+          plot.pushSample(seriesIdx, value, config.timeOf?.(payload) ?? payload.timestamp);
           this._sampleCounts[countKey]++;
         }
         for (const extra of extraIndices) {

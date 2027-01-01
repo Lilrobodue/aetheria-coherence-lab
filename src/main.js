@@ -17,6 +17,8 @@ import { PolicyEngine } from './policy/state-machine.js';
 import { BCSEngine } from './bcs/bcs-engine.js';
 import { SessionRecorder } from './recording/session-recorder.js';
 import { generateReport } from './recording/session-report.js';
+import { SessionStore } from './recording/session-store.js';
+import { savedVolume, savedHeartbeat, saveHeartbeat } from './delivery/delivery-coordinator.js';
 import { buildTaggerExport, TAGGER_URL } from './recording/tagger-export.js';
 import { IntervalLab } from './viz/interval-lab.js';
 import { analyzeSession, buildIntervalExport } from './coherence/interval-session.js';
@@ -48,6 +50,9 @@ const app = {
 
 let wakeLockSentinel = null;
 let pendingSessionData = null;
+let pendingSaved = false;   // has a file of it been downloaded?
+let changing = false;       // a start or stop is under way
+const store = new SessionStore();
 
 // Expose app for console debugging
 window.aetheria = app;
@@ -97,7 +102,7 @@ async function init() {
   app.signalPanel.start();
 
   // Initialize feature engine (Phase 2: runs at 1 Hz)
-  app.featureEngine = new FeatureEngine(bus, app.health);
+  app.featureEngine = new FeatureEngine(bus);
   app.featureEngine.start();
 
   // Initialize coherence engine (Phase 3: TCS at 1 Hz)
@@ -128,7 +133,7 @@ async function init() {
   // Listen for baseline calibration from state machine
   bus.subscribe('Aetheria_State', (p) => {
     if (p.type === 'calibrate_baseline' && p.history) {
-      app.coherenceEngine.calibrate(p.history);
+      app.coherenceEngine.calibrate(p.history, p.totals);
     }
     if (p.type === 'state_transition') {
       app.dashboard.addLogEntry(p.message, 'decision');
@@ -138,11 +143,10 @@ async function init() {
       document.getElementById('current-state').textContent = s.state || 'IDLE';
       document.getElementById('session-time').textContent = formatTime(s.sessionTime);
       document.getElementById('state-time').textContent = formatTime(s.stateTime);
-      if (s.frequency) {
-        document.getElementById('current-frequency').textContent =
-          `${s.frequency.frequency_hz} Hz · ${s.frequency.name}`;
-        document.getElementById('current-frequency').style.display = '';
-      }
+      const tone = document.getElementById('current-frequency');
+      if (s.frequency) tone.textContent = `${s.frequency.frequency_hz} Hz · ${s.frequency.name}`;
+      tone.style.display = s.frequency ? '' : 'none';
+      showSessionLine(s.line);
       if (s.cascade) {
         document.getElementById('cascade-info').textContent =
           `${s.cascade} (${(s.anchor || 0).toFixed(2)})`;
@@ -169,11 +173,13 @@ async function init() {
     if (p.type === 'baseline_extended') {
       app.dashboard.addLogEntry(`Baseline extended (${p.extension}) — ${p.reason}`, 'system');
     }
+    if (p.type === 'hold' && p.message) app.dashboard.addLogEntry(p.message, 'system');
+    if (p.type === 'session_complete') endSession(p.reason);
   });
 
-  // CvB indicator: live coherence vs baseline per spec §5.
+  // How things stand compared with this person's start (spec §5). The scores themselves never move.
   bus.subscribe('Aetheria_Coherence', (p) => {
-    updateCvbIndicator(p);
+    updateSinceStart(p.versusStart);
   });
 
   // Initialize coherence panel
@@ -217,13 +223,22 @@ async function init() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+    pendingSaved = true;
+    askBeforeClearing(false);
   });
   document.getElementById('btn-export-tagger').addEventListener('click', () => {
     if (!pendingSessionData) return;
     downloadTaggerExport(pendingSessionData);
     document.getElementById('tagger-export-confirm').classList.remove('hidden');
   });
-  document.getElementById('btn-new-session').addEventListener('click', dismissSessionComplete);
+  document.getElementById('btn-new-session').addEventListener('click', () => {
+    if (pendingSaved) dismissSessionComplete();
+    else askBeforeClearing(true);
+  });
+  document.getElementById('btn-clear-yes').addEventListener('click', dismissSessionComplete);
+  document.getElementById('btn-clear-no').addEventListener('click', () => askBeforeClearing(false));
+  document.getElementById('btn-stop-over').addEventListener('click', () => endSession());
+  initSoundSliders();
 
   // Set tagger URLs from constant (not hardcoded in HTML)
   document.getElementById('tagger-link-text').href = TAGGER_URL;
@@ -237,6 +252,24 @@ async function init() {
       await acquireWakeLock();
     }
   });
+
+  // Leaving in the middle of a session: the browser asks first. What was recorded is saved either way.
+  window.addEventListener('beforeunload', (e) => {
+    if (app.sessionActive || (pendingSessionData && !pendingSaved && !store.ok)) { e.preventDefault(); e.returnValue = ''; }
+  });
+  window.addEventListener('pagehide', () => { store.save(); });
+
+  // A session that was still open when the page last closed
+  await store.open();
+  const left = await store.latest().catch(() => null);
+  if (left && left.streams.coherence.length) {
+    const minutes = Math.round(left.streams.coherence[left.streams.coherence.length - 1].t / 60);
+    attachIntervalAnalysis(left);
+    store._claim(left.metadata.sessionId); // another window leaves it alone while it is shown here
+    showSessionComplete(left, `This session from ${new Date(left.savedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} (${minutes} min) was still open when the page closed. It is saved in this browser.`);
+  } else if (left) {
+    store.remove(left.metadata.sessionId);
+  }
 
   // Handle window resize
   window.addEventListener('resize', () => {
@@ -309,7 +342,8 @@ async function connectMuse() {
 
 function updateStartButton() {
   const btn = document.getElementById('btn-start');
-  btn.disabled = !(app.polarH10.isConnected || app.museAthena.isConnected);
+  // Stop is never locked, not even when both sensors have dropped.
+  btn.disabled = !app.sessionActive && !(app.polarH10.isConnected || app.museAthena.isConnected);
 }
 
 // --- Screen Wake Lock (prevents sleep during active sessions) ---
@@ -340,9 +374,11 @@ async function releaseWakeLock() {
 // --- Session Control ---
 
 async function toggleSession() {
+  if (app.sessionActive) return endSession();
+  if (changing) return;
+  changing = true;
   const btn = document.getElementById('btn-start');
-
-  if (!app.sessionActive) {
+  try {
     // Initialize audio on user gesture (required by Chrome)
     await app.delivery.init();
 
@@ -355,69 +391,107 @@ async function toggleSession() {
     app.featureEngine.reset();
     app.bcsEngine.reset();
 
-    // Start recording
+    // Start recording, and save it in the browser as it goes
     const sessionId = new Date().toISOString().slice(0, 10) + '_' + Date.now();
     app.recorder = new SessionRecorder(bus, sessionId);
     app.recorder.start();
+    store.follow(app.recorder);
+    hideArrivalSummary();
+    document.getElementById('arrival-chip').classList.remove('visible');
 
     // Create and start the policy engine
     app.policy = new PolicyEngine(bus, app.policyConfig || {}, app.frequencies || []);
     app.policy.start();
 
     app.sessionActive = true;
-    await acquireWakeLock();
+    document.body.classList.add('in-session');
     app.dashboard.startSession();
     btn.textContent = 'Stop Session';
     btn.style.borderColor = 'var(--error)';
     btn.style.color = 'var(--error)';
-  } else {
-    if (app.policy) {
-      app.policy.stop();
-      app.policy = null;
-    }
-    await app.delivery.stopPlayback();
-
-    // Stop recording and generate report
-    if (app.recorder) {
-      app.recorder.stop();
-      const sessionData = app.recorder.toJSON();
-
-      // Interval analysis (shared module): score the delivered cascade and the
-      // full 27-frequency library, then attach to the session so it rides along
-      // in both the full export and the tagger export.
-      attachIntervalAnalysis(sessionData);
-      app.lastSession = sessionData;
-
-      const report = generateReport(sessionData);
-
-      app.dashboard.addLogEntry(
-        `Session report: TCS ${report.baselineTcs}→${report.finalTcs} (peak ${report.peakTcs}), ` +
-        `${report.frequenciesPlayed.length} frequencies, ` +
-        `${report.advances} advances, ${report.pivots} pivots`,
-        'system'
-      );
-
-      const ia = sessionData.intervalAnalysis;
-      if (ia) {
-        app.dashboard.addLogEntry(
-          `Interval coherence: cascade ${ia.cascade.coherenceScore} (${ia.cascade.classification}), ` +
-          `3-6-9 ${(ia.cascade.ratio369 * 100).toFixed(0)}% · library ${ia.library.coherenceScore} · ` +
-          `duration ${ia.duration.actualMinutes} min (${ia.duration.status})`,
-          'system'
-        );
-      }
-
-      console.log('Session report:', report);
-      showSessionComplete(sessionData);
-    }
-
-    await releaseWakeLock();
-    app.sessionActive = false;
-    btn.textContent = 'Start Session';
-    btn.style.borderColor = '';
-    btn.style.color = '';
-    app.dashboard.addLogEntry('Session stopped by user', 'system');
+  } finally {
+    changing = false;
   }
+  await acquireWakeLock();
+}
+
+/**
+ * End the session: the person pressed Stop, or it came to its own end.
+ * @param {string} [reason] why it ended by itself; empty when the person stopped it
+ */
+async function endSession(reason) {
+  if (!app.sessionActive) return;
+  app.sessionActive = false;
+  document.body.classList.remove('in-session');
+  const btn = document.getElementById('btn-start');
+  btn.textContent = 'Start Session';
+  btn.style.borderColor = '';
+  btn.style.color = '';
+  updateStartButton();
+  showSessionLine(null);
+  updateBaselineBannerPhase('idle');
+  hideArrivalSummary();
+
+  if (!reason && app.policy) app.policy.stop();
+  app.policy = null;
+  app.delivery.stopPlayback();
+
+  // Stop recording and generate report
+  const recorder = app.recorder;
+  recorder.stop();
+  const ended = reason || 'You stopped the session';
+  recorder.toJSON().metadata.endReason = ended;
+  store.finish();
+  const sessionData = recorder.toJSON();
+
+  // Interval analysis (shared module): score the delivered cascade and the
+  // full 27-frequency library, then attach to the session so it rides along
+  // in both the full export and the tagger export.
+  attachIntervalAnalysis(sessionData);
+  app.lastSession = sessionData;
+
+  const report = generateReport(sessionData);
+  const n = (v) => v ?? '--';
+
+  app.dashboard.addLogEntry(
+    `Session report: TCS ${n(report.baselineTcs)}→${n(report.finalTcs)} (peak ${n(report.peakTcs)}), ` +
+    `${report.frequenciesPlayed.length} frequencies, ` +
+    `${report.advances} advances, ${report.pivots} pivots`,
+    'system'
+  );
+
+  const ia = sessionData.intervalAnalysis;
+  if (ia) {
+    app.dashboard.addLogEntry(
+      `Interval coherence: cascade ${ia.cascade.coherenceScore} (${ia.cascade.classification}), ` +
+      `3-6-9 ${(ia.cascade.ratio369 * 100).toFixed(0)}% · library ${ia.library.coherenceScore} · ` +
+      `duration ${ia.duration.actualMinutes} min (${ia.duration.status})`,
+      'system'
+    );
+  }
+
+  console.log('Session report:', report);
+  app.dashboard.addLogEntry(reason ? `Session ended: ${reason}` : 'Session stopped by user', 'system');
+  const minutes = Math.floor(report.durationSec / 60);
+  showSessionComplete(sessionData, reason
+    ? `Your session has come to its end after ${minutes} minutes. ${plainReason(reason)}`
+    : `You stopped after ${minutes === 1 ? '1 minute' : `${minutes} minutes`}.`);
+
+  await releaseWakeLock();
+}
+
+/** Why a session ended, in words anyone can follow. */
+function plainReason(reason) {
+  if (/Protocol optimal/.test(reason)) return 'The full time was reached.';
+  if (/Goal reached|coherence held/.test(reason)) return 'You held your best level.';
+  if (/Fifteen minutes done/.test(reason)) return 'The 15 minutes are done.';
+  if (/already high at the start/.test(reason)) return 'Every part was already high at your start.';
+  if (/on your own by the end/.test(reason)) return 'By the end you were steady on your own.';
+  if (/Steady on your own/.test(reason)) return 'You were steady on your own the whole way.';
+  if (/No steady signal/.test(reason)) return 'There was no steady signal any more, so it stopped here.';
+  if (/No signal/.test(reason)) return 'No signal was coming in from the strap or the headband.';
+  if (/stagnat|exhausted|destabil/i.test(reason)) return 'More tones were no longer changing anything.';
+  return '';
 }
 
 // --- Interval analysis attach (shared module) ---
@@ -435,10 +509,21 @@ function attachIntervalAnalysis(sessionData) {
 
 // --- Session Complete ---
 
-function showSessionComplete(sessionData) {
+function showSessionComplete(sessionData, message) {
   pendingSessionData = sessionData;
+  pendingSaved = false;
+  askBeforeClearing(false);
+  document.getElementById('session-complete-message').textContent = message;
   document.getElementById('tagger-export-confirm').classList.add('hidden');
-  document.getElementById('session-complete-modal').classList.remove('hidden');
+  const modal = document.getElementById('session-complete-modal');
+  modal.classList.remove('hidden');
+  modal.scrollTop = 0;
+}
+
+/** "Start New Session" with nothing downloaded: ask first. */
+function askBeforeClearing(on) {
+  document.getElementById('clear-confirm').classList.toggle('hidden', !on);
+  if (on) document.getElementById('clear-confirm').scrollIntoView({ block: 'nearest' });
 }
 
 function downloadTaggerExport(fullSession) {
@@ -456,6 +541,7 @@ function downloadTaggerExport(fullSession) {
 }
 
 function dismissSessionComplete() {
+  if (pendingSessionData) store.remove(pendingSessionData.metadata.sessionId);
   pendingSessionData = null;
   app.recorder = null;
   document.getElementById('session-complete-modal').classList.add('hidden');
@@ -471,32 +557,31 @@ function formatTime(sec) {
 // --- Live Metrics Display ---
 
 function initLiveMetrics() {
-  const hrEl = document.getElementById('metric-hr');
-  const rrEl = document.getElementById('metric-rr');
-  const eegQEl = document.getElementById('metric-eeg-quality');
-  const ppgEl = document.getElementById('metric-ppg');
+  const show = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+  let headbandOn = false, strapOn = false;
 
-  // Update HR and RR from Polar H10
+  // HR and RR from the Polar H10
   bus.subscribe('Aetheria_RR', (payload) => {
-    if (hrEl && payload.hr_bpm) hrEl.textContent = Math.round(payload.hr_bpm);
-    if (rrEl && payload.rr_ms) rrEl.textContent = Math.round(payload.rr_ms);
+    // A strap without contact can go on repeating its last heart rate, with no beats in it.
+    if (payload.hr_bpm && (payload.rr_ms || strapOn)) show('metric-hr', Math.round(payload.hr_bpm));
+    if (payload.rr_ms) show('metric-rr', Math.round(payload.rr_ms));
   });
 
-  // Update EEG quality from Muse
-  let eegUpdateCounter = 0;
-  bus.subscribe('Aetheria_EEG', () => {
-    eegUpdateCounter++;
-    if (eegUpdateCounter % 256 === 0) {
-      const quality = app.museAthena.contactQualityScalar;
-      if (eegQEl) eegQEl.textContent = (quality * 100).toFixed(0) + '%';
-    }
+  // Every second: what is really being measured. A number whose sensor has gone quiet comes down.
+  bus.subscribe('Aetheria_Features', (p) => {
+    if (p.type !== 'all_features') return;
+    strapOn = p.sensors.strap !== 'off';
+    if (!strapOn) { show('metric-hr', '--'); show('metric-rr', '--'); }
+    show('metric-breath', p.respiration?.breathRate ? p.respiration.breathRate.toFixed(0) : '--');
+    headbandOn = p.sensors.headband === 'good';
+    show('metric-eeg-quality', p.sensors.headband === 'off' ? '--' : `${p.sensors.eeg.count} of 4`);
+    show('metric-eeg-unit', { noisy: 'too noisy to read', 'not touching': 'not on the head' }[p.sensors.headband] ?? 'touching');
+    if (!headbandOn) show('metric-ppg', '--');
   });
 
-  // Update PPG from Muse (BVP value can be small)
+  // Pulse from the headband's light sensor
   bus.subscribe('Aetheria_PPG', (payload) => {
-    if (ppgEl && payload.heartRate) {
-      ppgEl.textContent = payload.heartRate;
-    }
+    show('metric-ppg', headbandOn && payload.heartRate ? payload.heartRate : '--');
   });
 }
 
@@ -657,8 +742,8 @@ const CLASSIFICATION_COPY = {
     protocol: 'Protocol: Foundation — GUT grounding first.',
   },
   unstable: {
-    tagline: 'Signal variance is high — extending baseline.',
-    protocol: 'Protocol: Extended measurement; check sensor contact.',
+    tagline: 'Your numbers kept changing during the start.',
+    protocol: 'Protocol: a gentle tone for your lowest part. Check that the strap and headband sit well.',
   },
 };
 
@@ -673,10 +758,8 @@ function updateBaselineBanner(sessionInfo) {
     updateBaselineBannerPhase(sessionInfo.phase);
     return;
   }
-  const target = (app.policyConfig && app.policyConfig.baseline_duration_sec) || 90;
-  const remaining = Math.max(0, target - Math.floor(sessionInfo.stateTime || 0));
   const el = document.getElementById('bb-countdown-value');
-  if (el) el.textContent = remaining;
+  if (el) el.textContent = sessionInfo.baselineLeft ?? '--';
   updateBaselineBannerPhase('baseline');
   // Signal quality pips: coarse assessment — green/amber/red per regime based
   // on whether the coherence engine has a live sample and it's finite.
@@ -710,41 +793,65 @@ function showArrivalSummary(classification) {
   const tag = document.getElementById('as-tagline');
   const proto = document.getElementById('as-protocol');
   if (!modal || !tag || !proto) return;
-  const copy = CLASSIFICATION_COPY[classification] || CLASSIFICATION_COPY.mixed;
-  tag.textContent = `Arrival state: ${classification.replace('_', ' ')} — ${copy.tagline}`;
+  let copy = CLASSIFICATION_COPY[classification] || CLASSIFICATION_COPY.mixed;
+  const means = ['GUT', 'HEART', 'HEAD'].map((r) => app._baselineStats?.[r]?.mean).filter((m) => m != null);
+  if (classification === 'mixed' && Math.min(...means) > 0.70) {
+    copy = { tagline: 'Every part is already high, none is lagging.', protocol: 'Protocol: nothing to add for now.' };
+  } else if (means.length === 1 && ['mixed', 'dysregulated'].includes(classification)) {
+    copy = { tagline: classification === 'mixed' ? 'The part that is measured is in the middle, not high and not low.' : 'The part that is measured is low.', protocol: 'Protocol: tones for the part that is measured.' };
+  }
+  // What was measured first, then what Aetheria calls it.
+  const b = app._baselineStats || {};
+  document.getElementById('as-measured').textContent = 'Measured: ' + ['GUT', 'HEART', 'HEAD']
+    .map((r) => `${r} ${b[r]?.mean == null ? 'no reading' : Math.round(b[r].mean * 100) + '%'}`).join(', ') + '.';
+  tag.textContent = `Aetheria: ${classification.replace('_', ' ')}. ${copy.tagline}`;
   proto.textContent = copy.protocol;
+  document.getElementById('override-select').value = '';
   modal.classList.remove('hidden');
+  modal.parentNode.classList.add('has-arrival');
 }
 
 function hideArrivalSummary() {
   const modal = document.getElementById('arrival-summary-modal');
-  if (modal) modal.classList.add('hidden');
+  if (!modal) return;
+  modal.classList.add('hidden');
+  modal.parentNode.classList.remove('has-arrival');
 }
 
-function updateCvbIndicator(coh) {
+/** "Since your start: HEART higher, HEAD lower". Only parts that were measured then and now. */
+function updateSinceStart(versus) {
   const ind = document.getElementById('cvb-indicator');
-  const lbl = document.getElementById('cvb-label');
-  if (!ind || !lbl) return;
-  const baseline = app._baselineStats;
-  if (!baseline || app._currentPhase !== 'prescription') {
-    ind.classList.remove('visible');
-    return;
-  }
-  // Use TCS-equivalent: average of per-regime deviations vs baseline mean.
-  const regimes = ['gut', 'heart', 'head'];
-  const BASELINE_KEY = { gut: 'GUT', heart: 'HEART', head: 'HEAD' };
-  let worst = 'green';
-  for (const r of regimes) {
-    const cur = coh[r];
-    const b = baseline[BASELINE_KEY[r]];
-    if (cur == null || !b) continue;
-    if (cur >= b.mean) continue;
-    if (cur >= b.mean - b.sd) { if (worst === 'green') worst = 'amber'; continue; }
-    worst = 'red';
-  }
-  ind.classList.remove('cvb-green', 'cvb-amber', 'cvb-red');
-  ind.classList.add('cvb-' + worst, 'visible');
-  lbl.textContent = 'CvB ' + worst.toUpperCase();
+  const words = ['gut', 'heart', 'head'].filter((r) => versus?.[r]).map((r) => [r.toUpperCase(), versus[r].word]);
+  const on = app.sessionActive && words.length > 0;
+  ind.classList.toggle('visible', on);
+  if (!on) return;
+  const moved = words.filter(([, w]) => w !== 'close');
+  ind.classList.remove('cvb-green', 'cvb-amber');
+  ind.classList.add(moved.some(([, w]) => w === 'lower') ? 'cvb-amber' : 'cvb-green');
+  document.getElementById('cvb-label').textContent = 'Since your start: ' +
+    (moved.length ? moved.map(([r, w]) => `${r} ${w}`).join(', ') : 'close to where you were');
+}
+
+/** One plain line under the header: why nothing is playing, or what to check. */
+function showSessionLine(text) {
+  const el = document.getElementById('session-line');
+  el.textContent = text || '';
+  el.classList.toggle('hidden', !text);
+}
+
+/** Volume and heartbeat strength: remembered, and heard at once. */
+function initSoundSliders() {
+  const volume = document.getElementById('volume'), volumeValue = document.getElementById('volume-value');
+  const hug = document.getElementById('hug-strength'), hugValue = document.getElementById('hug-value');
+  const show = () => {
+    volumeValue.textContent = `${volume.value}%`;
+    hugValue.textContent = `${parseFloat(hug.value).toFixed(1)}\u00d7`;
+  };
+  volume.value = Math.round(savedVolume() * 100);
+  hug.value = savedHeartbeat();
+  show();
+  volume.addEventListener('input', () => { app.delivery.setVolume(volume.value / 100); show(); });
+  hug.addEventListener('input', () => { saveHeartbeat(hug.value); show(); });
 }
 
 function initArrivalSummaryButtons() {
@@ -755,15 +862,7 @@ function initArrivalSummaryButtons() {
     overrideSel.addEventListener('change', (e) => {
       const v = e.target.value;
       if (!v || !app.policy) return;
-      app.policy._classification = v;
-      bus.publish('Aetheria_State', {
-        type: 'classification_shift',
-        from: app._classification,
-        to: v,
-        source: 'user_override',
-      });
-      app._classification = v;
-      showArrivalChip(v);
+      app.policy.setClassificationOverride(v); // stands for the whole session
       hideArrivalSummary();
     });
   }

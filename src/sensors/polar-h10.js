@@ -9,6 +9,8 @@
 // R-R intervals are sufficient for all HRV features in Doc 2:
 // RMSSD, pNN50, SDNN, HRV coherence, LF/HF, SD1, RSA amplitude.
 
+import { BeatClock } from '../features/rr-clean.js';
+
 const HR_SERVICE     = 'heart_rate';
 const HR_MEASUREMENT = 'heart_rate_measurement';
 
@@ -18,6 +20,7 @@ export class PolarH10 {
     this._status = 'disconnected';
     this._contactQuality = 0;
     this._device = null;
+    this._beatClock = new BeatClock();
   }
 
   get status() { return this._status; }
@@ -96,16 +99,21 @@ export class PolarH10 {
     // Always publish HR
     this.bus.publish('Aetheria_RR', { hr_bpm: hr, rr_ms: null, source: 'polar_h10' });
 
-    // R-R intervals
+    // R-R intervals. One packet often holds two beats: each gets its own beat time, built from the
+    // gaps, because the packet's arrival time is not when they happened.
     if (flags & 0x10) {
+      const gaps = [];
       while (off + 1 < dv.byteLength) {
-        const rrMs = (dv.getUint16(off, true) / 1024) * 1000;
+        gaps.push((dv.getUint16(off, true) / 1024) * 1000);
         off += 2;
+      }
+      const times = this._beatClock.add(gaps, performance.now() / 1000);
+      gaps.forEach((rrMs, i) => {
         if (rrMs >= 200 && rrMs <= 2500) {
           this._contactQuality = 1.0;
-          this.bus.publish('Aetheria_RR', { rr_ms: rrMs, hr_bpm: hr, source: 'polar_h10' });
+          this.bus.publish('Aetheria_RR', { rr_ms: rrMs, beat_t: times[i], hr_bpm: hr, source: 'polar_h10' });
         }
-      }
+      });
     }
   }
 }

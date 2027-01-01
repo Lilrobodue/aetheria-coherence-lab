@@ -1,10 +1,12 @@
 // coherence/coherence-vector.js
-// CoherenceEngine: orchestrates regime scoring, cross-regime PLV,
+// CoherenceEngine: orchestrates regime scoring, cross-regime togetherness,
 // and TCS computation. Publishes the full CoherenceVector to the bus
 // at 1 Hz (Doc 2 §6.2).
 
 import { RegimeScorer } from './regime-scoring.js';
-import { extractEnvelope, computeTriunePLV, detectHarmonicLock, ENVELOPE_BANDS } from './cross-regime.js';
+import { computeTriunePLV, detectHarmonicLock } from './cross-regime.js';
+import { RegimeLines } from './lines.js';
+import { VersusStart } from './versus-start.js';
 import { computeTCS } from './tcs.js';
 
 // Added 2026-04-24 after 12-session harm audit: `detectHarmonicLock` returns a
@@ -17,21 +19,25 @@ import { computeTCS } from './tcs.js';
 // grows linearly to 0. A regime at zero nullifies harm entirely.
 export const HARM_REGIME_FLOOR = 0.4;
 
+// What the numbers mean. 1: scale changed at the end of the baseline, chance not removed
+// (app versions up to cache v33). 2: one fixed scale, 0 = chance. Never average the two.
+export const SCORE_VERSION = 2;
+
+const HARM_SMOOTH = 1 / 30; // one ratio test is luck; half a minute of them is not
+
 export class CoherenceEngine {
   constructor(bus, config) {
     this.bus = bus;
     this.config = config || {};
     this._scorer = new RegimeScorer();
+    this._lines = new RegimeLines();
+    this._versus = new VersusStart();
+    this._harm = 0;
     this._interval = null;
     this._unsubscribers = [];
 
     // Latest features from feature engine
     this._latestFeatures = null;
-
-    // Envelope histories for cross-regime PLV (rolling 60s at ~1 Hz)
-    this._heartEnvHistory = { values: [], timestamps: [] };
-    this._gutEnvHistory = { values: [], timestamps: [] };
-    this._headEnvHistory = { values: [], timestamps: [] };
 
     // Latest coherence vector
     this.latest = null;
@@ -45,7 +51,7 @@ export class CoherenceEngine {
       this.bus.subscribe('Aetheria_Features', (p) => {
         if (p.type === 'all_features') {
           this._latestFeatures = p;
-          this._updateEnvelopeHistory(p);
+          this._lines.add(p, p.timestamp);
         }
       })
     );
@@ -62,117 +68,63 @@ export class CoherenceEngine {
     this._unsubscribers = [];
   }
 
-  /** Calibrate z-scorers from baseline data. */
-  calibrate(featureHistory) {
+  /** Remember this person's start. It does not change any score. */
+  calibrate(featureHistory, tcsHistory = []) {
     this._scorer.calibrate(featureHistory);
-    console.log('CoherenceEngine: baseline calibrated');
+    this._versus.setStart(tcsHistory);
+    console.log('CoherenceEngine: start remembered');
   }
 
-  /**
-   * Reset calibration + envelope histories for a new session. Prevents the
-   * prior session's baseline from distorting the new session's pre-calibration
-   * scores (see regime-scoring.js RegimeScorer.reset docstring).
-   */
+  /** Forget the previous session's start and lines. */
   reset() {
     this._scorer.reset();
-    this._heartEnvHistory = { values: [], timestamps: [] };
-    this._gutEnvHistory = { values: [], timestamps: [] };
-    this._headEnvHistory = { values: [], timestamps: [] };
+    this._lines.reset();
+    this._versus.reset();
+    this._harm = 0;
     this._latestFeatures = null;
     this.latest = null;
     console.log('CoherenceEngine: reset for new session');
-  }
-
-  _updateEnvelopeHistory(features) {
-    const t = features.timestamp || performance.now() / 1000;
-
-    // Heart envelope: instantaneous HR
-    if (features.heart?.meanHR) {
-      this._heartEnvHistory.values.push(features.heart.meanHR);
-      this._heartEnvHistory.timestamps.push(t);
-    }
-
-    // Gut envelope: RSA amplitude (or HF power as proxy)
-    if (features.gut?.rsaAmplitude !== undefined) {
-      this._gutEnvHistory.values.push(features.gut.rsaAmplitude);
-      this._gutEnvHistory.timestamps.push(t);
-    } else if (features.gut?.hfPower !== undefined) {
-      this._gutEnvHistory.values.push(features.gut.hfPower);
-      this._gutEnvHistory.timestamps.push(t);
-    }
-
-    // Head envelope: alpha power
-    if (features.head?.alphaPowerNorm !== undefined) {
-      this._headEnvHistory.values.push(features.head.alphaPowerNorm);
-      this._headEnvHistory.timestamps.push(t);
-    }
-
-    // Trim to 60 seconds
-    const cutoff = t - 60;
-    for (const buf of [this._heartEnvHistory, this._gutEnvHistory, this._headEnvHistory]) {
-      while (buf.timestamps.length > 0 && buf.timestamps[0] < cutoff) {
-        buf.values.shift();
-        buf.timestamps.shift();
-      }
-    }
   }
 
   _compute() {
     const f = this._latestFeatures;
     if (!f) return;
 
-    // --- Per-regime scores (null when regime is offline) ---
-    const heart = f.heart ? this._scorer.scoreHeart(f.heart) : null;
-    const gut   = f.gut   ? this._scorer.scoreGut(f.gut)     : null;
-    const head  = f.head  ? this._scorer.scoreHead(f.head)   : null;
+    // --- Per-regime scores (null when that part is not measured) ---
+    const heart = this._scorer.scoreHeart(f.heart);
+    const gut   = this._scorer.scoreGut(f.gut);
+    const head  = this._scorer.scoreHead(f.head);
 
-    // If head is offline, clear its envelope history so stale data
-    // doesn't feed into PLV or harmonic lock.
-    if (!f.head) {
-      this._headEnvHistory.values.length = 0;
-      this._headEnvHistory.timestamps.length = 0;
+    // --- Do the parts move together? A part that is not measured now has no line. ---
+    const lines = this._lines.get();
+    if (!f.heart) lines.heart = null;
+    if (!f.gut) lines.gut = null;
+    if (!f.head) lines.head = null;
+    const { triunePLV, plvGH, plvHD, plvGD } = computeTriunePLV(lines);
+
+    let harmonicLock = detectHarmonicLock(lines);
+    if (harmonicLock === null) {
+      this._harm = 0;
+    } else {
+      this._harm += (harmonicLock - this._harm) * HARM_SMOOTH;
+      harmonicLock = Math.max(0, this._harm);
+      // Regime-magnitude floor (see HARM_REGIME_FLOOR docstring). Parts that are not
+      // measured aren't considered (they can't vote on harm they're not in).
+      const online = [gut, heart, head].filter(Boolean).map((r) => r.sigmoid);
+      if (online.length) harmonicLock *= Math.max(0, Math.min(1, Math.min(...online) / HARM_REGIME_FLOOR));
     }
 
-    // --- Cross-regime coherence (bandpass into regime-specific bands) ---
-    const gutEnv = extractEnvelope(
-      this._gutEnvHistory.values, this._gutEnvHistory.timestamps,
-      ENVELOPE_BANDS.gut
-    );
-    const heartEnv = extractEnvelope(
-      this._heartEnvHistory.values, this._heartEnvHistory.timestamps,
-      ENVELOPE_BANDS.heart
-    );
-    const headEnv = f.head
-      ? extractEnvelope(
-          this._headEnvHistory.values, this._headEnvHistory.timestamps,
-          ENVELOPE_BANDS.head
-        )
-      : null;
-
-    const { triunePLV, plvGH, plvHD, plvGD } = computeTriunePLV(gutEnv, heartEnv, headEnv);
-    let harmonicLock = detectHarmonicLock(gutEnv, heartEnv, headEnv);
-
-    // Harm regime-magnitude floor (see HARM_REGIME_FLOOR docstring). Scale
-    // harm down when the weakest online regime is below the floor; null
-    // regimes aren't considered (they can't vote on harm they're not in).
-    if (harmonicLock != null && isFinite(harmonicLock)) {
-      const onlineScores = [gut?.sigmoid, heart?.sigmoid, head?.sigmoid]
-        .filter(v => v != null && isFinite(v));
-      if (onlineScores.length > 0) {
-        const weakest = Math.min(...onlineScores);
-        const floorPenalty = Math.max(0, Math.min(1, weakest / HARM_REGIME_FLOOR));
-        harmonicLock = harmonicLock * floorPenalty;
-      }
-    }
-
-    // --- TCS with dynamic reweighting ---
-    const { tcs, confidence } = computeTCS({
-      gut:          gut?.sigmoid   ?? null,
-      heart:        heart?.sigmoid ?? null,
-      head:         head?.sigmoid  ?? null,
-      triunePLV:    triunePLV,
-      harmonicLock: harmonicLock,
+    // --- TCS over the parts that are measured ---
+    let { tcs, confidence } = computeTCS({
+      gut:   gut?.sigmoid   ?? null,
+      heart: heart?.sigmoid ?? null,
+      head:  head?.sigmoid  ?? null,
+      triunePLV,
+      harmonicLock,
     }, this.config.tcs_weights);
+    // With two or more parts, how they move together is 40% of the total. Until there is enough
+    // to judge that, there is no total: one that skipped it would drop the moment it arrived.
+    if ([gut, heart, head].filter(Boolean).length > 1 && triunePLV === null) { tcs = null; confidence = 0; }
 
     // --- Deficit and lead detection (Doc 2 §6.2) ---
     // Only consider regimes that are actually online.
@@ -188,21 +140,11 @@ export class CoherenceEngine {
       ? scores[0].name
       : 'NONE';
 
-    // Debug: log regime scores periodically
-    if (Math.random() < 0.1) { // ~every 10 seconds
-      console.log('Coherence scores:', {
-        gut:   gut   ? gut.sigmoid.toFixed(3)   : 'offline',
-        heart: heart ? heart.sigmoid.toFixed(3) : 'offline',
-        head:  head  ? head.sigmoid.toFixed(3)  : 'offline',
-        plv: triunePLV !== null ? triunePLV.toFixed(3) : 'n/a',
-        confidence: confidence.toFixed(2),
-      });
-    }
-
     // --- Build coherence vector ---
     const vector = {
       tcs,
       confidence,
+      parts: scores.length, // how many of GUT, HEART, HEAD the total is made of
       gut:      gut?.sigmoid   ?? null,
       heart:    heart?.sigmoid ?? null,
       head:     head?.sigmoid  ?? null,
@@ -214,7 +156,10 @@ export class CoherenceEngine {
       harmonicLock,
       deficit,
       lead,
-      calibrated: this._scorer.calibrated
+      settled: [f.heart, f.gut, f.head].every((x) => !x || x.settled !== false),
+      versusStart: this._versus.update({ gut, heart, head, tcs, parts: scores.length }),
+      scoreVersion: SCORE_VERSION,
+      calibrated: this._scorer.calibrated,
     };
 
     this.latest = vector;

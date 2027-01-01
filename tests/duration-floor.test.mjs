@@ -49,7 +49,7 @@ test('regime protocol maps HEART to 25/30 min in seconds', () => {
 });
 
 test('regime protocol maps GUT and HEAD', () => {
-  assert.deepEqual(engineAt(0, 'GUT')._regimeProtocol(), { min: 2400, optimal: 2700 });
+  assert.deepEqual(engineAt(0, 'GUT')._regimeProtocol(), { min: 1500, optimal: 1800 });
   assert.deepEqual(engineAt(0, 'HEAD')._regimeProtocol(), { min: 900, optimal: 1200 });
 });
 
@@ -83,10 +83,11 @@ test('HEART non-converging session closes at the 30-min optimal', () => {
   assert.match(reason, /1800s/);
 });
 
-test('GUT non-converging session runs to 45 min, not 15', () => {
+// Was 45 minutes. Sessions now close between 15 and 30 minutes unless the person stops.
+test('GUT non-converging session closes in time to end by 30 min, not at 15', () => {
   assert.equal(termination(engineAt(1000, 'GUT'), { tcs: 30 }).closed, false);
-  assert.equal(termination(engineAt(1600, 'GUT'), { tcs: 30 }).closed, false); // past HEART min, still < GUT min
-  assert.equal(termination(engineAt(2750, 'GUT'), { tcs: 30 }).closed, true);  // ≥ GUT optimal 2700
+  assert.equal(termination(engineAt(1600, 'GUT'), { tcs: 30 }).closed, false);
+  assert.equal(termination(engineAt(1625, 'GUT'), { tcs: 30 }).closed, true);  // the hug takes up to 3 minutes more
 });
 
 // ---------- goal closer is gated behind the minimum dose ----------

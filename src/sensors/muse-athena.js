@@ -7,13 +7,13 @@
 // because athena-core.js uses IIFE export pattern, not ES modules.
 
 const EEG_LABELS = ['TP9', 'AF7', 'AF8', 'TP10'];
+const OPTICS_RATE = 64;
 
 export class MuseAthena {
   constructor(bus) {
     this.bus = bus;
     this._status = 'disconnected';
     this._device = null; // AthenaDevice instance
-    this._channelQuality = { TP9: 0, AF7: 0, AF8: 0, TP10: 0 };
     this._battery = null;
     this._eegSampleCount = 0;
   }
@@ -21,13 +21,6 @@ export class MuseAthena {
   get status() { return this._status; }
   get isConnected() { return this._status === 'streaming'; }
   get battery() { return this._battery; }
-
-  get contactQuality() { return this._channelQuality; }
-
-  get contactQualityScalar() {
-    const vals = Object.values(this._channelQuality);
-    return vals.reduce((a, b) => a + b, 0) / vals.length;
-  }
 
   async connect() {
     if (this._status === 'streaming' || this._status === 'connecting') return;
@@ -110,29 +103,6 @@ export class MuseAthena {
         values[s] = data.samples[s][c];
       }
       batch[channelName] = values;
-
-      // Update contact quality using AC RMS (mean-subtracted, phase-independent).
-      // Muse Athena raw samples carry a ~700+ µV DC offset; raw RMS would
-      // always fail the <200 µV physiological check and force quality to 0
-      // even on a clean signal (observed in session Joe-new-aetheria-session-2,
-      // 2026-04-24: blinks registering while quality stuck at 0%).
-      let sum = 0;
-      for (let s = 0; s < nSamples; s++) sum += values[s];
-      const mean = sum / nSamples;
-      let sumSq = 0;
-      for (let s = 0; s < nSamples; s++) {
-        const d = values[s] - mean;
-        sumSq += d * d;
-      }
-      const acRms = Math.sqrt(sumSq / nSamples);
-      // Good contact: AC RMS in physiological EEG range (1–200 µV)
-      // Below 1 µV = no signal / rail; above 200 µV = movement artifact
-      const good = acRms > 1 && acRms < 200;
-      const prev = this._channelQuality[channelName];
-      // Asymmetric smoothing: rise fast (~1s to 50%), fall slow (~3.5s to half)
-      this._channelQuality[channelName] = good
-        ? Math.min(1, prev + 0.15 * (1 - prev))
-        : prev * 0.95;
     }
 
     this.bus.publish('Aetheria_EEG', {
@@ -148,9 +118,11 @@ export class MuseAthena {
   _onPPG(data) {
     if (!data || !data.bvp) return;
 
-    // Batch publish: one event with the full BVP array
+    // One event with the last half minute of pulse wave, newest sample last. Every event covers the
+    // same stretch again, so a graph must replace its line with this, not add to it.
     this.bus.publish('Aetheria_PPG', {
       batch: data.bvp,
+      rate: OPTICS_RATE,
       sqi: data.sqi,
       heartRate: data.heartRate,
       source: 'muse_athena'
@@ -164,41 +136,23 @@ export class MuseAthena {
     const positions = Object.keys(data);
     if (positions.length === 0) return;
 
-    // The full hbo/hbr arrays contain the time-series waveform at 64 Hz
-    // (processed through mBLL + bandpass 0.01-0.1 Hz).
-    // We publish the LAST ~2 seconds of the averaged waveform so the
-    // signal panel shows the actual hemodynamic oscillation, not just
-    // a single point that rounds to zero.
-
-    // Average the hbo/hbr arrays across positions
-    const firstPos = data[positions[0]];
-    const len = firstPos.hbo.length;
+    // Average the hbo/hbr waveforms across positions. Like the pulse wave above, each event is the
+    // last half minute over again (0.01-0.1 Hz), newest sample last.
+    const len = data[positions[0]].hbo.length;
     if (len === 0) return;
+    const average = (key) => Array.from({ length: len }, (_, i) =>
+      positions.reduce((sum, pos) => sum + data[pos][key][i], 0) / positions.length);
+    const hbO = average('hbo'), hbR = average('hbr');
 
-    // Take the last 128 samples (~2s at 64 Hz) for the plot
-    const tailLen = Math.min(128, len);
-    const startIdx = len - tailLen;
-
-    for (let i = startIdx; i < len; i++) {
-      let hbOAvg = 0, hbRAvg = 0;
-      for (const pos of positions) {
-        const posData = data[pos];
-        // hbo/hbr are regular arrays (Array.from'd in athena-core.js)
-        hbOAvg += posData.hbo[i];
-        hbRAvg += posData.hbr[i];
-      }
-      hbOAvg /= positions.length;
-      hbRAvg /= positions.length;
-
-      this.bus.publish('Aetheria_fNIRS', {
-        hbO: hbOAvg,
-        hbR: hbRAvg,
-        hbDiff: hbOAvg - hbRAvg,
-        sqi: firstPos.sqi,
-        positions: null, // don't duplicate the full data every sample
-        source: 'muse_athena'
-      });
-    }
+    this.bus.publish('Aetheria_fNIRS', {
+      hbO: hbO[len - 1],
+      hbR: hbR[len - 1],
+      hbDiff: hbO[len - 1] - hbR[len - 1],
+      series: { hbO, hbR },
+      rate: OPTICS_RATE,
+      sqi: data[positions[0]].sqi,
+      source: 'muse_athena'
+    });
   }
 
   _onAccGyro(data) {

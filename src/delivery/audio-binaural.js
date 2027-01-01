@@ -2,25 +2,38 @@
 // Web Audio binaural beat generator.
 //
 // For each target frequency f, generates two sine carriers — one per ear —
-// whose difference equals f. The brain reconstructs the binaural beat
-// internally, driving entrainment more effectively than a mono tone.
+// whose difference equals f. The left ear keeps one steady carrier for the
+// whole session; the right ear crossfades from tone to tone.
 //
 // Carriers are placed in the 200-400 Hz range (comfortable hearing).
-// Crossfade between frequencies over a configurable duration.
+//
+//   voices -> tone bus -> volume -> limiter -> speakers
+//   heartbeat -> pulse bus -^
+
+import { TONE_LEVEL, Glide, Voice, makeLimiter } from './voice.js';
 
 export class BinauralPlayer {
   constructor(audioContext) {
-    this.ctx = audioContext || new (window.AudioContext || window.webkitAudioContext)();
-    this._masterGain = this.ctx.createGain();
-    this._masterGain.gain.value = 0.01;
-    this._masterGain.connect(this.ctx.destination);
+    const ctx = this.ctx = audioContext || new (window.AudioContext || window.webkitAudioContext)();
+    this._volume = ctx.createGain();
+    this._volume.gain.value = 0.25; // half on the slider, until the saved volume is set
+    const limiter = makeLimiter(ctx);
+    this._volume.connect(limiter);
+    limiter.connect(ctx.destination);
+
+    this._toneBus = ctx.createGain();
+    this._toneBus.connect(this._volume);
+    this._toneLevel = new Glide(this._toneBus.gain, 1);
+    this._pulseBus = ctx.createGain();
+    this._pulseBus.connect(this._volume);
+    this._pulseLevel = new Glide(this._pulseBus.gain, 1);
+
+    this._merger = ctx.createChannelMerger(2);
+    this._merger.connect(this._toneBus);
 
     // Current playing state
-    this._leftOsc = null;
-    this._rightOsc = null;
-    this._leftGain = null;
-    this._rightGain = null;
-    this._merger = null;
+    this._left = null;
+    this._right = null;
     this._currentFreq = null;
     this._playing = false;
   }
@@ -38,109 +51,58 @@ export class BinauralPlayer {
    */
   async play(targetFreqHz, carrierBaseHz = 200, crossfadeSec = 4) {
     // Resume AudioContext if suspended (Chrome autoplay policy)
-    if (this.ctx.state === 'suspended') {
-      await this.ctx.resume();
-    }
+    if (this.ctx.state === 'suspended') await this.ctx.resume();
 
-    const now = this.ctx.currentTime;
-    const carrierLeft = carrierBaseHz;
-    const carrierRight = carrierBaseHz + targetFreqHz;
+    // Left ear: one carrier that stays. Two of them crossing would beat against each other.
+    if (!this._left) this._left = new Voice(this.ctx, carrierBaseHz, this._merger, 0, 0);
+    this._left.osc.frequency.value = carrierBaseHz;
+    this._left.fadeTo(TONE_LEVEL, crossfadeSec);
 
-    if (this._playing) {
-      // Crossfade: ramp down old, create new, ramp up
-      this._fadeOut(crossfadeSec);
-    }
+    // Right ear: the old tone glides down while the new one glides up.
+    if (this._right) this._right.end(crossfadeSec);
+    this._right = new Voice(this.ctx, carrierBaseHz + targetFreqHz, this._merger, 0, 1);
+    this._right.fadeTo(TONE_LEVEL, crossfadeSec);
 
-    // Create stereo routing: left osc → left channel, right osc → right channel
-    const merger = this.ctx.createChannelMerger(2);
-
-    const leftGain = this.ctx.createGain();
-    const rightGain = this.ctx.createGain();
-    leftGain.gain.value = 0;
-    rightGain.gain.value = 0;
-
-    const leftOsc = this.ctx.createOscillator();
-    leftOsc.type = 'sine';
-    leftOsc.frequency.value = carrierLeft;
-
-    const rightOsc = this.ctx.createOscillator();
-    rightOsc.type = 'sine';
-    rightOsc.frequency.value = carrierRight;
-
-    // Route: left osc → left gain → merger[0], right osc → right gain → merger[1]
-    leftOsc.connect(leftGain);
-    leftGain.connect(merger, 0, 0);
-
-    rightOsc.connect(rightGain);
-    rightGain.connect(merger, 0, 1);
-
-    merger.connect(this._masterGain);
-
-    leftOsc.start(now);
-    rightOsc.start(now);
-
-    // Ramp up
-    leftGain.gain.setValueAtTime(0, now);
-    leftGain.gain.linearRampToValueAtTime(1, now + crossfadeSec);
-    rightGain.gain.setValueAtTime(0, now);
-    rightGain.gain.linearRampToValueAtTime(1, now + crossfadeSec);
-
-    // Store references
-    this._leftOsc = leftOsc;
-    this._rightOsc = rightOsc;
-    this._leftGain = leftGain;
-    this._rightGain = rightGain;
-    this._merger = merger;
     this._currentFreq = targetFreqHz;
     this._playing = true;
   }
 
   /** Fade out and stop current playback. */
-  async stop(fadeSec = 2) {
+  async stop(fadeSec = 3) {
     if (!this._playing) return;
-    this._fadeOut(fadeSec);
+    this._left.fadeTo(0, fadeSec);
+    this._right.end(fadeSec);
+    this._right = null;
     this._playing = false;
     this._currentFreq = null;
   }
 
-  /** Set master volume (0-1). */
-  setVolume(v) {
-    this._masterGain.gain.setTargetAtTime(
-      Math.max(0, Math.min(1, v)),
-      this.ctx.currentTime, 0.05
-    );
+  /** Make room for the heartbeat: the tone dips, and comes back by itself after `sec` seconds. */
+  duck(sec, downSec = 0.8, upSec = 3) {
+    const now = this.ctx.currentTime;
+    this._toneLevel.to(0, downSec, now);
+    this._toneLevel.to(1, upSec, now + downSec + sec);
   }
 
-  _fadeOut(fadeSec) {
-    if (!this._leftGain || !this._rightGain) return;
-    const now = this.ctx.currentTime;
+  /** Quiet any heartbeat that is still sounding (Stop was pressed). */
+  hushPulses() {
+    this._pulseLevel.to(0, 0.3, this.ctx.currentTime);
+  }
 
-    // Capture current references before they get replaced
-    const lg = this._leftGain;
-    const rg = this._rightGain;
-    const lo = this._leftOsc;
-    const ro = this._rightOsc;
-    const merger = this._merger;
+  readyPulses() { this._pulseLevel.to(1, 0.02, this.ctx.currentTime); }
 
-    lg.gain.setValueAtTime(lg.gain.value, now);
-    lg.gain.linearRampToValueAtTime(0, now + fadeSec);
-    rg.gain.setValueAtTime(rg.gain.value, now);
-    rg.gain.linearRampToValueAtTime(0, now + fadeSec);
-
-    // Stop and disconnect after fade
-    setTimeout(() => {
-      try {
-        lo.stop(); ro.stop();
-        lo.disconnect(); ro.disconnect();
-        lg.disconnect(); rg.disconnect();
-        merger.disconnect();
-      } catch (_) {}
-    }, (fadeSec + 0.1) * 1000);
+  /** Set the volume, 0 to 1 as on the slider. Squared, so the slider feels even to the ear. */
+  setVolume(v) {
+    const x = Math.max(0, Math.min(1, v));
+    this._volume.gain.setTargetAtTime(x * x, this.ctx.currentTime, 0.1);
   }
 
   /** Get the AudioContext (for Woojer driver to share). */
   get audioContext() { return this.ctx; }
 
-  /** Get the master gain node (for routing). */
-  get masterGain() { return this._masterGain; }
+  /** Where the chest undertone joins the tone. */
+  get toneBus() { return this._toneBus; }
+
+  /** Where the heartbeat joins. */
+  get pulseBus() { return this._pulseBus; }
 }

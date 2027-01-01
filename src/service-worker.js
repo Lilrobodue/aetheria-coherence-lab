@@ -1,6 +1,6 @@
 // Aetheria Coherence Lab — Service Worker
 // Cache-first for modules/assets, network-first for HTML
-const CACHE_NAME = 'aetheria-v33';
+const CACHE_NAME = 'aetheria-v34';
 
 const APP_SHELL = [
   './',
@@ -33,18 +33,24 @@ const APP_SHELL = [
   './features/respiration.js',
   './features/gut-features.js',
   './features/head-features.js',
+  './features/rr-clean.js',
+  './features/beat-spectrum.js',
+  './features/eeg-contact.js',
   // coherence
   './coherence/regime-scoring.js',
   './coherence/coherence-vector.js',
   './coherence/tcs.js',
   './coherence/cross-regime.js',
   './coherence/interval-session.js',
+  './coherence/lines.js',
+  './coherence/versus-start.js',
   // bcs
   './bcs/kuramoto.js',
   './bcs/mutual-information.js',
   './bcs/memd.js',
   './bcs/phase-transition.js',
   './bcs/bcs-engine.js',
+  './bcs/shared.js',
   // policy
   './policy/evaluate-rules.js',
   './policy/arousal-anchor.js',
@@ -58,10 +64,13 @@ const APP_SHELL = [
   './delivery/haptic-woojer.js',
   './delivery/heartbeat-signature.js',
   './delivery/delivery-coordinator.js',
+  './delivery/voice.js',
   // recording (code modules only — session data stays transient)
   './recording/session-recorder.js',
   './recording/session-report.js',
   './recording/session-replay.js',
+  './recording/session-store.js',
+  './recording/tagger-export.js',
   // config
   './config/policy.json',
   './config/frequencies.json',

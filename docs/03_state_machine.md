@@ -335,7 +335,7 @@ Every numeric threshold above (15, 70, 50, 10, 0.1, etc.) is a config value load
 |---------------|---------------------------|--------------------------------------------|
 | HEAD          | 15 min                    | 20 min                                     |
 | HEART         | 25 min                    | 30 min                                     |
-| GUT           | 40 min                    | 45 min                                     |
+| GUT           | 25 min                    | 30 min                                     |
 
 Configured in `policy.json` under `regime_protocol_sec` (seconds); `session_min_duration_sec` / `session_max_duration_sec` are the fallback when no target regime is set. **User stop is never gated** — the user can end any session at any time.
 

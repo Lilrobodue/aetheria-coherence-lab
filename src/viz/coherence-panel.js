@@ -13,12 +13,14 @@ export class CoherencePanel {
     this._unsubscribers = [];
 
     // Live values
-    this._tcs = 0;
-    this._gut = 0;
-    this._heart = 0;
-    this._head = 0;
-    this._plv = 0;
-    this._hr = 0;
+    // null means not measured. It is drawn as a dash, never as zero.
+    this._tcs = null;
+    this._parts = 0;
+    this._gut = null;
+    this._heart = null;
+    this._head = null;
+    this._plv = null;
+    this._hr = null;
     this._deficit = 'NONE';
     this._lead = 'NONE';
     // Calibrated 2026-04-17 after session analysis: BCS may be null on
@@ -26,7 +28,6 @@ export class CoherencePanel {
     // flags alongside the value so the gap can be shown explicitly.
     this._bcs = null;
     this._bcsQuality = null;
-    this._sharedEnergyQuality = null;
     this._phaseTransition = false;
     this._state = 'IDLE';
   }
@@ -34,21 +35,24 @@ export class CoherencePanel {
   init(container) {
     this._canvas = document.createElement('canvas');
     this._canvas.className = 'coherence-canvas';
-    this._canvas.style.width = '100%';
-    this._canvas.style.height = '100%';
+    // The box sets the size of the drawing, never the other way round.
+    container.style.position = 'relative';
+    this._canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
     container.appendChild(this._canvas);
 
     this._setupHiDPI();
 
     // Subscribe to coherence vector (Phase 3 — real TCS + regime scores)
-    const fin = (v, fallback = 0) => isFinite(v) ? v : fallback;
+    const fin = (v) => v != null && isFinite(v) ? v : null;
     this._unsubscribers.push(
       this.bus.subscribe('Aetheria_Coherence', (p) => {
         this._tcs = fin(p.tcs);
+        this._parts = p.parts ?? [p.gut, p.heart, p.head].filter((v) => fin(v) !== null).length;
         this._gut = fin(p.gut);
         this._heart = fin(p.heart);
         this._head = fin(p.head);
         this._plv = fin(p.triunePLV);
+        if (this._parts < 3) this._bcs = null; // it needs all three; do not leave the last one up
         if (p.deficit) this._deficit = p.deficit;
         if (p.lead) this._lead = p.lead;
       })
@@ -57,7 +61,12 @@ export class CoherencePanel {
     // Subscribe to HR for center display
     this._unsubscribers.push(
       this.bus.subscribe('Aetheria_RR', (p) => {
-        if (p.hr_bpm) this._hr = p.hr_bpm;
+        if (p.hr_bpm && (p.rr_ms || this._strapOn)) this._hr = p.hr_bpm;
+      }),
+      this.bus.subscribe('Aetheria_Features', (p) => {
+        if (!p.sensors) return;
+        this._strapOn = p.sensors.strap !== 'off';
+        if (!this._strapOn) this._hr = null; // the strap has gone quiet
       })
     );
 
@@ -68,7 +77,6 @@ export class CoherencePanel {
       this.bus.subscribe('Aetheria_BCS', (p) => {
         this._bcs = (p.bcs != null && isFinite(p.bcs)) ? p.bcs : null;
         this._bcsQuality = p.bcsQuality || null;
-        this._sharedEnergyQuality = p.sharedEnergyQuality || null;
         this._phaseTransition = p.phaseTransition?.detected || false;
       })
     );
@@ -101,12 +109,17 @@ export class CoherencePanel {
   }
 
   _draw() {
+    // Keep the drawing the same shape as its box. It used to be measured once, before the page had
+    // settled, and was then stretched.
+    const rect = this._canvas.getBoundingClientRect();
+    if (Math.abs(rect.width - this._w) > 1 || Math.abs(rect.height - this._h) > 1) this._setupHiDPI();
     const { _ctx: ctx, _w: w, _h: h } = this;
     if (!ctx || w === 0) return;
 
     const cx = w / 2;
     const cy = h / 2;
-    const maxR = Math.min(cx, cy) - 20;
+    // Room for the thickness of the outer ring, the title above and the two lines below
+    const maxR = Math.max(10, Math.min(cx - 6, cy - 28) / 1.08);
 
     // Background
     ctx.fillStyle = '#0a0a14';
@@ -131,15 +144,17 @@ export class CoherencePanel {
       // Value arc
       const sweep = Math.PI * 1.5; // total arc span
       const startAngle = -Math.PI * 0.75;
-      const endAngle = startAngle + sweep * Math.max(0.01, r.value);
-      ctx.beginPath();
-      ctx.arc(cx, cy, r.radius, startAngle, endAngle);
-      ctx.strokeStyle = r.color;
-      ctx.lineWidth = maxR * 0.13;
-      ctx.lineCap = 'round';
-      ctx.globalAlpha = 0.3 + r.value * 0.7;
-      ctx.stroke();
-      ctx.globalAlpha = 1;
+      if (r.value !== null) {
+        const endAngle = startAngle + sweep * Math.max(0.01, r.value);
+        ctx.beginPath();
+        ctx.arc(cx, cy, r.radius, startAngle, endAngle);
+        ctx.strokeStyle = r.color;
+        ctx.lineWidth = maxR * 0.13;
+        ctx.lineCap = 'round';
+        ctx.globalAlpha = 0.3 + r.value * 0.7;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
 
       // Label
       const labelAngle = -Math.PI * 0.75 - 0.3;
@@ -157,17 +172,20 @@ export class CoherencePanel {
       ctx.fillStyle = 'rgba(255,255,255,0.5)';
       ctx.font = '9px monospace';
       ctx.textAlign = 'left';
-      ctx.fillText(`${(r.value * 100).toFixed(0)}%`, px + 5, py + 3);
+      ctx.fillText(r.value === null ? '--' : `${(r.value * 100).toFixed(0)}%`, px + 5, py + 3);
     }
 
     // Center: TCS or HR
-    const tcsValue = this._tcs || 0;
-    const centerValue = tcsValue > 0 ? tcsValue.toFixed(0) : this._hr > 0 ? this._hr.toFixed(0) : '--';
-    const centerLabel = tcsValue > 0 ? 'TCS' : this._hr > 0 ? 'BPM' : '';
+    const tcsValue = this._tcs;
+    const centerValue = tcsValue !== null ? tcsValue.toFixed(0) : this._hr > 0 ? this._hr.toFixed(0) : '--';
+    const centerLabel = tcsValue !== null ? 'TCS' : this._hr > 0 ? 'BPM' : 'No reading';
 
     // TCS color: red < 40, yellow 40-70, green > 70
     let centerColor = '#ffffff';
-    if (tcsValue > 0) {
+    if (tcsValue !== null && this._parts < 3) {
+      // A total of one or two parts is not graded like a whole one.
+      centerColor = 'rgba(255,255,255,0.8)';
+    } else if (tcsValue !== null) {
       if (tcsValue >= 70) centerColor = '#00e676';
       else if (tcsValue >= 40) centerColor = '#ffc107';
       else centerColor = '#ff5252';
@@ -182,8 +200,12 @@ export class CoherencePanel {
     ctx.fillText(centerValue, cx, cy - 5);
 
     ctx.fillStyle = 'rgba(255,255,255,0.4)';
-    ctx.font = `${maxR * 0.12}px monospace`;
+    ctx.font = `${maxR * (centerLabel.length > 5 ? 0.08 : 0.12)}px monospace`;
     ctx.fillText(centerLabel, cx, cy + maxR * 0.2);
+    if (tcsValue !== null && this._parts < 3) {
+      ctx.font = `${maxR * 0.065}px monospace`;
+      ctx.fillText(`${this._parts} of 3 parts`, cx, cy + maxR * 0.285);
+    }
 
     // Title
     ctx.fillStyle = 'rgba(255,255,255,0.3)';
@@ -198,9 +220,8 @@ export class CoherencePanel {
 
     // BCS (the truth score). Null means the last tick had no valid
     // measurement (e.g., MEMD could not produce a shared-energy value).
-    // Render as "BCS --" with the quality flag below, in the tertiary
-    // color, so the user sees a signal-quality gap rather than a zero dip.
-    if (this._bcs != null && this._bcs > 0) {
+    // Render as "BCS --" so the user sees a gap rather than a zero dip.
+    if (this._bcs != null) {
       const bcsColor = this._bcs >= 70 ? '#00e676' : this._bcs >= 40 ? '#ffc107' : '#ff5252';
       ctx.fillStyle = bcsColor;
       const partialMark = this._bcsQuality === 'partial' ? '*' : '';
@@ -209,18 +230,13 @@ export class CoherencePanel {
         ctx.fillStyle = '#e040fb';
         ctx.fillText('UNIFIED', cx - 70, infoY - 11);
       }
-    } else if (this._sharedEnergyQuality && this._sharedEnergyQuality !== 'ok') {
+    } else {
       ctx.fillStyle = 'rgba(255,255,255,0.3)';
       ctx.fillText('BCS --', cx - 70, infoY);
-      ctx.font = '8px monospace';
-      ctx.fillText(`signal: ${this._sharedEnergyQuality}`, cx - 70, infoY - 10);
-      ctx.font = '9px monospace';
     }
 
-    if (this._plv > 0) {
-      ctx.fillStyle = 'rgba(255,255,255,0.3)';
-      ctx.fillText(`PLV ${this._plv.toFixed(2)}`, cx, infoY);
-    }
+    ctx.fillStyle = 'rgba(255,255,255,0.3)';
+    ctx.fillText(this._plv === null ? 'PLV --' : `PLV ${Math.max(0, this._plv).toFixed(2)}`, cx, infoY);
 
     if (this._lead !== 'NONE') {
       const leadColor = this._lead === 'GUT' ? '#ff9800' : this._lead === 'HEART' ? '#4caf50' : '#42a5f5';

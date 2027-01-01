@@ -5,7 +5,23 @@
 
 import { BinauralPlayer } from './audio-binaural.js';
 import { WoojerDriver } from './haptic-woojer.js';
-import { playHeartbeatSignature } from './heartbeat-signature.js';
+import { playHeartbeatSignature, heartbeatSeconds } from './heartbeat-signature.js';
+
+const VOLUME_KEY = 'aetheria_lab_volume';
+const HEARTBEAT_KEY = 'aetheria_heartbeat_strength';
+
+const saved = (key, fallback, lo, hi) => {
+  let v = NaN;
+  try { v = parseFloat(localStorage.getItem(key)); } catch {}
+  return isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
+};
+const keep = (key, v) => { try { localStorage.setItem(key, String(v)); } catch {} };
+
+/** The volume last chosen, 0 to 1. Starts at half, which is quiet. */
+export const savedVolume = () => saved(VOLUME_KEY, 0.5, 0, 1);
+/** Heartbeat strength, 0.5 to 1.4 times the tone. (Older versions saved up to 3.) */
+export const savedHeartbeat = () => saved(HEARTBEAT_KEY, 1, 0.5, 1.4);
+export const saveHeartbeat = (v) => keep(HEARTBEAT_KEY, v);
 
 export class DeliveryCoordinator {
   constructor(bus, config) {
@@ -18,6 +34,7 @@ export class DeliveryCoordinator {
     this._woojer = null;
     this._unsubscribers = [];
     this._currentFrequency = null;
+    this._heartbeatUntil = 0;
     this._initialized = false;
   }
 
@@ -33,7 +50,8 @@ export class DeliveryCoordinator {
 
     this._audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     this._binaural = new BinauralPlayer(this._audioCtx);
-    this._woojer = new WoojerDriver(this._audioCtx, this._binaural.masterGain);
+    this._binaural.setVolume(savedVolume());
+    this._woojer = new WoojerDriver(this._audioCtx, this._binaural.toneBus);
     this._initialized = true;
 
     console.log('DeliveryCoordinator: audio initialized');
@@ -78,7 +96,7 @@ export class DeliveryCoordinator {
     await this._binaural.play(beatFreq, carrierBase, fade);
 
     // Start haptic
-    await this._woojer.play(freq);
+    await this._woojer.play(freq, fade);
 
     this._currentFrequency = freqEntry;
 
@@ -105,8 +123,9 @@ export class DeliveryCoordinator {
   }
 
   /** Stop all playback. */
-  async stopPlayback(fadeSec = 2) {
+  async stopPlayback(fadeSec = 3) {
     if (!this._initialized) return;
+    this._binaural.hushPulses();
     await this._binaural.stop(fadeSec);
     await this._woojer.stop(fadeSec);
     this._currentFrequency = null;
@@ -115,50 +134,39 @@ export class DeliveryCoordinator {
     this.bus.publish('Aetheria_Haptic', { action: 'stop' });
   }
 
-  /** Play the closing heartbeat signature. */
-  async playHeartbeat() {
+  /**
+   * Play the closing heartbeat signature. It plays alone: the tone makes room first.
+   * @param {boolean} [closing=false] true at the end of a session: the tone does not come back.
+   */
+  async playHeartbeat(closing = false) {
     if (!this._initialized) await this.init();
-    // Read strength from localStorage (set by the header slider). Clamped to
-    // [0.5, 3.0] to match the slider's UI range.
-    let strength = 1.0;
-    try {
-      const saved = parseFloat(localStorage.getItem('aetheria_heartbeat_strength'));
-      if (isFinite(saved)) strength = Math.min(3.0, Math.max(0.5, saved));
-    } catch {}
+    if (this._audioCtx.state === 'suspended') await this._audioCtx.resume();
+    if (!closing && this._audioCtx.currentTime < this._heartbeatUntil) return; // one at a time
+    const strength = savedHeartbeat();
 
-    // Silence the accompanying binaural carriers before the heartbeat so the
-    // pulse plays pure — headphones go quiet, only the felt chest thump
-    // remains. Without this fade, the ~200 Hz carriers for the closing
-    // frequency sit on top of the sub-bass pulses and turn the heartbeat
-    // into a tonal event instead of a pure haptic one. The test button
-    // path has no carriers running, so this block is a no-op there.
+    let lead = 0;
     if (this._binaural.playing) {
-      const fadeSec = 0.8;
-      this._binaural.stop(fadeSec);
-      this._woojer.stop(fadeSec);
-      this._currentFrequency = null;
-      this.bus.publish('Aetheria_Audio', { action: 'stop' });
-      this.bus.publish('Aetheria_Haptic', { action: 'stop' });
-      await new Promise(r => setTimeout(r, fadeSec * 1000));
-    }
-
-    // BinauralPlayer's masterGain defaults to 0.01 (silent). In a real
-    // session the closing frequency has already ramped it to 1.0 and the
-    // fade above leaves masterGain untouched. On cold test fire, raise it.
-    const mg = this._binaural.masterGain;
-    const now = this._audioCtx.currentTime;
-    if (mg.gain.value < 0.5) {
-      mg.gain.cancelScheduledValues(now);
-      mg.gain.setValueAtTime(mg.gain.value, now);
-      mg.gain.linearRampToValueAtTime(1.0, now + 0.05);
+      lead = closing ? 3 : 0.8;
+      if (closing) {
+        this._binaural.stop(lead);
+        this._woojer.stop(lead);
+        this._currentFrequency = null;
+        this.bus.publish('Aetheria_Audio', { action: 'stop' });
+        this.bus.publish('Aetheria_Haptic', { action: 'stop' });
+      } else {
+        this._binaural.duck(heartbeatSeconds(), lead);
+      }
     }
 
     console.log(`Delivery: playing heartbeat signature (strength ${strength.toFixed(1)}×)`);
-    await playHeartbeatSignature(this._audioCtx, mg, 64, strength);
+    this._heartbeatUntil = this._audioCtx.currentTime + lead + heartbeatSeconds() + 3;
+    this._binaural.readyPulses();
+    await playHeartbeatSignature(this._audioCtx, this._binaural.pulseBus, 64, strength, lead);
   }
 
-  /** Set master volume (0-1). */
+  /** Set and remember the volume, 0 to 1. */
   setVolume(v) {
+    keep(VOLUME_KEY, v);
     if (this._binaural) this._binaural.setVolume(v);
   }
 
@@ -168,7 +176,7 @@ export class DeliveryCoordinator {
     } else if (p.action === 'stop') {
       this.stopPlayback();
     } else if (p.action === 'heartbeat') {
-      this.playHeartbeat();
+      this.playHeartbeat(true);
     }
   }
 }

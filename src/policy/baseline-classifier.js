@@ -56,13 +56,17 @@ export function classify(baseline, config) {
   const cfg = { ...DEFAULT_CLASSIFIER_CONFIG, ...(config || {}) };
 
   if (!baseline) return CLASSIFICATIONS.UNSTABLE;
+  // A part that was not measured (mean null) is left out. It does not count as low.
+  const measured = [];
   for (const r of REGIMES) {
     const s = baseline[r];
-    if (!s || !isFinite(s.mean) || !isFinite(s.sd)) return CLASSIFICATIONS.UNSTABLE;
+    if (!s || Number.isNaN(s.mean) || Number.isNaN(s.sd)) return CLASSIFICATIONS.UNSTABLE;
+    if (s.mean !== null) measured.push(r);
   }
+  if (measured.length === 0) return CLASSIFICATIONS.UNSTABLE;
 
-  const means = REGIMES.map(r => baseline[r].mean);
-  const sds   = REGIMES.map(r => baseline[r].sd);
+  const means = measured.map(r => baseline[r].mean);
+  const sds   = measured.map(r => baseline[r].sd);
   const noisyRegimes = sds.filter(s => s > cfg.unstable_sd_max).length;
   const spinPeak = baseline.spin_strength_peak ?? 0;
 
@@ -70,8 +74,8 @@ export function classify(baseline, config) {
   // When GUT+HEART are both tightly locked and spin is climbing, the user is
   // actively self-regulating; HEAD EEG volatility alone shouldn't mark the
   // window unstable or mixed.
-  const gutTight   = baseline.GUT.mean   > cfg.regulated_mean_min && baseline.GUT.sd   < cfg.regulated_sd_max;
-  const heartTight = baseline.HEART.mean > cfg.regulated_mean_min && baseline.HEART.sd < cfg.regulated_sd_max;
+  const gutTight   = measured.includes('GUT') && baseline.GUT.mean   > cfg.regulated_mean_min && baseline.GUT.sd   < cfg.regulated_sd_max;
+  const heartTight = measured.includes('HEART') && baseline.HEART.mean > cfg.regulated_mean_min && baseline.HEART.sd < cfg.regulated_sd_max;
   const activeSelfRegulation = gutTight && heartTight && spinPeak > cfg.spin_active_threshold;
 
   // Noise robustness (targeted-selection spec §4.1): HEAD EEG often runs
@@ -103,11 +107,12 @@ export function classify(baseline, config) {
  * Identify the lagging regime from baseline stats (lowest mean wins).
  * Ties broken by higher SD (more volatile = less reliable).
  * @param {BaselineInput} baseline
- * @returns {'GUT'|'HEART'|'HEAD'}
+ * @returns {'GUT'|'HEART'|'HEAD'|null} null when nothing was measured
  */
 export function deficitRegime(baseline) {
   const ranked = REGIMES
+    .filter(r => baseline[r]?.mean != null)
     .map(r => ({ r, mean: baseline[r].mean, sd: baseline[r].sd }))
     .sort((a, b) => a.mean - b.mean || b.sd - a.sd);
-  return ranked[0].r;
+  return ranked[0]?.r ?? null;
 }

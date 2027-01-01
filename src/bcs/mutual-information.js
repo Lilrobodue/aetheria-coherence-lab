@@ -17,8 +17,16 @@
  * @returns {number} nMI (0-1)
  */
 export function normalizedMutualInformation(x, y) {
+  const { mi, hxy } = informationOf(x, y);
+  return hxy > 1e-10 ? Math.max(0, Math.min(1, mi / hxy)) : 0;
+}
+
+/** Mutual information in nats. */
+export function mutualInformation(x, y) { return informationOf(x, y).mi; }
+
+function informationOf(x, y) {
   const n = Math.min(x.length, y.length);
-  if (n < 10) return 0;
+  if (n < 10) return { mi: 0, hxy: 0 };
 
   // Determine bin count using Freedman-Diaconis rule
   const nBins = Math.max(3, Math.min(30, freedmanDiaconisBins(x, n)));
@@ -63,8 +71,7 @@ export function normalizedMutualInformation(x, y) {
     }
   }
 
-  // Normalize: nMI = MI / H(X,Y)
-  return hxy > 1e-10 ? Math.max(0, Math.min(1, mi / hxy)) : 0;
+  return { mi, hxy };
 }
 
 /**

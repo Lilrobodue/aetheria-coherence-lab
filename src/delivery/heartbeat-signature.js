@@ -22,6 +22,8 @@
 // DeliveryCoordinator.playHeartbeat() to have faded the closing-frequency
 // carriers out first so the pulse plays against silence.
 
+import { TONE_LEVEL, HUG_MAX } from './voice.js';
+
 // π-derived constants used throughout the signature.
 export const PI_OVER_E = Math.PI / Math.E;          // ≈1.1557
 export const ONE_OVER_SQRT_PI = 1 / Math.sqrt(Math.PI); // ≈0.5642
@@ -41,6 +43,9 @@ export function piTimedCycles(baseInterval = 1.0) {
   ];
 }
 
+/** How long the whole signature takes, in seconds. */
+export const heartbeatSeconds = () => piTimedCycles().reduce((s, c) => s + c.interval, 0) + 0.5;
+
 /**
  * Play the heartbeat end-signature through the Woojer.
  * Returns a promise that resolves when the signature completes (~4s).
@@ -50,12 +55,12 @@ export function piTimedCycles(baseInterval = 1.0) {
  * @param {number} [baseFreqHz=64] - base frequency for the heartbeat pulse.
  *   Sits in the Woojer's strong haptic band for a firm chest thump
  *   that can be felt through clothing.
- * @param {number} [strength=1.0] - multiplier on cycle amplitude. The default
- *   1.0 produces a 0.55-peak bell. Values above ~1.7 hit the 0.95 clamp
- *   in _pulse() (safety net against DAC clipping) and stop scaling.
+ * @param {number} [strength=1.0] - 1.0 is as strong as the tone. Never more
+ *   than 3 dB over it, whatever is asked.
+ * @param {number} [leadSec=0] - wait this long first, on the audio clock.
  * @returns {Promise<void>}
  */
-export async function playHeartbeatSignature(ctx, destination, baseFreqHz = 64, strength = 1.0) {
+export async function playHeartbeatSignature(ctx, destination, baseFreqHz = 64, strength = 1.0, leadSec = 0) {
   if (ctx.state === 'suspended') await ctx.resume();
 
   const piCycles = piTimedCycles(1.0);
@@ -67,7 +72,7 @@ export async function playHeartbeatSignature(ctx, destination, baseFreqHz = 64, 
     amplitude:   c.amplitude,
   }));
 
-  let t = ctx.currentTime + 0.05; // small lead-in
+  let t = ctx.currentTime + leadSec + 0.05; // small lead-in
 
   for (const cycle of cycles) {
     const scaledAmp = cycle.amplitude * strength;
@@ -91,9 +96,7 @@ function _pulse(ctx, destination, startTime, duration, freqHz, amplitude) {
   osc.type = 'sine';
   osc.frequency.value = freqHz;
 
-  // Peak is amplitude * 0.4 baseline. Clamp at 0.95 so boosted strengths
-  // (>2.5×) can't drive the gain node into clipping territory at the DAC.
-  const peak = Math.min(amplitude * 0.55, 0.95);
+  const peak = Math.min(amplitude, HUG_MAX) * TONE_LEVEL;
   const gain = ctx.createGain();
   // Tukey envelope — half-cosine rise, flat peak hold, half-cosine fall.
   // The 60% flat hold gives the original trapezoidal method's strong

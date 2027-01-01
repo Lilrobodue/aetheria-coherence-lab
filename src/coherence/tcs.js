@@ -36,7 +36,7 @@ const TERM_MAP = [
  *        is unavailable (sensor offline, insufficient data).
  * @param {object} [weights] - optional weight overrides (same keys as DEFAULT_WEIGHTS,
  *        or legacy underscore form: triune_plv / harmonic_lock)
- * @returns {{ tcs: number, confidence: number }}
+ * @returns {{ tcs: number|null, confidence: number }}
  */
 export function computeTCS(values, weights) {
   const w = normaliseWeightKeys(weights || DEFAULT_WEIGHTS);
@@ -53,7 +53,7 @@ export function computeTCS(values, weights) {
     }
   }
 
-  if (availableWeight === 0) return { tcs: 0, confidence: 0 };
+  if (availableWeight === 0) return { tcs: null, confidence: 0 }; // nothing measured: no reading, not zero
 
   // Renormalise so the score still spans 0-100
   const tcs = 100 * weightedSum / availableWeight;

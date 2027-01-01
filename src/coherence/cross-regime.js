@@ -1,216 +1,88 @@
-// coherence/cross-regime.js  (v1.3)
+// coherence/cross-regime.js
 //
-// Cross-regime coherence — Doc 2 §5
+// Cross-regime coherence — Doc 2 §5. Two questions about the GUT, HEART and HEAD lines:
+//   triunePLV     do they rise and fall together?
+//   harmonicLock  do their speeds stand in a simple ratio (3:2, 2:1, 3:1 ...)?
 //
-// CHANGELOG
-//   v1.1 — bandpass before Hilbert (PLV saturation fix)
-//          + harmonic lock excludes 1:1 and returns 0 (not 1) for under-determined input
-//   v1.2 — harmonic ratio table self-contained (1:1 removed)
-//          + minimum frequency separation (0.01 Hz)
-//          + tolerance tightened to ±1.5%
-//   v1.3 — parabolic interpolation in dominant frequency extraction (THIS PATCH)
-//          + log-spaced ratio test instead of linear (handles wide ratio range cleanly)
-//
-// v1.3 lesson from session 5 (30-second test):
-//
-//   The 30-second session showed harm = 0 or 1 with no fractional values, and
-//   peakFreq locked at exactly 0.0625 Hz or 0.125 Hz — which are the FFT bin
-//   centers for a 16-second window (1/16 = 0.0625 Hz bin spacing). That's not
-//   real measurement, that's bin quantization. With dominant frequencies snapped
-//   to discrete bin values, almost every ratio either lands exactly on an integer
-//   harmonic (returning 1) or completely misses (returning 0). The harmonic
-//   detector was operating correctly given its inputs — but the inputs themselves
-//   were degenerate.
-//
-//   v1.3 adds parabolic interpolation around each PSD peak. Instead of accepting
-//   the peak bin as the dominant frequency, we fit a parabola through the peak
-//   bin and its two immediate neighbors and compute the true peak from the
-//   parabola's vertex. This is a standard DSP technique that gives sub-bin
-//   frequency precision from the same coarse FFT data — typically 10-50x better
-//   resolution. The dominant frequencies become smooth real numbers instead of
-//   bin-quantized values, and the harmonic detector produces a real distribution
-//   of values across a session.
-//
-//   The math is exactly four lines (see parabolicInterpolatePeak below). The
-//   change is invisible to every other module — they all just see better numbers
-//   coming out of detectHarmonicLock.
+// v2.0: chance is taken off both, so 0 means "no more than luck".
+//   - The lines used to be cut into three different frequency bands before they were compared.
+//     Two rhythms of different speed cannot keep step, so the number was the filter's, not the
+//     person's. All lines are now compared in one band (see lines.js).
+//   - The ratio test asked for a match within 1.5%, which any random pair of speeds hits about
+//     one time in three. A line now has to have one clear speed before it is tested, and the
+//     share that luck would hit is taken off.
 
-import { phaseLockingValue } from '../math/hilbert.js';
-import { bandpass, lowpass, resampleLinear } from '../math/filters.js';
-import { welchPSD } from '../math/fft.js';
+import { instantaneousPhase } from '../math/hilbert.js';
+import { fftInPlace } from '../math/fft.js';
+import { chanceShifts } from './lines.js';
 
-// Regime-specific envelope bands (Hz) — unchanged from v1.2
-const ENVELOPE_BANDS = {
-  gut:   [0.03, 0.10],
-  heart: [0.10, 0.40],
-  head:  [0.05, 0.50],
-};
+const mean = (a) => a.reduce((s, x) => s + x, 0) / a.length;
 
-export function extractEnvelope(values, timestamps, band) {
-  if (values.length < 10) return null;
-  const { data: resampled } = resampleLinear(values, timestamps, 4);
-  if (resampled.length < 16) return null;
-  if (band) return bandpass(resampled, band[0], band[1], 4);
-  return lowpass(resampled, 0.5, 4);
+/** How much two phase tracks agree: 1 = always at the same point of the wave, 0 = unrelated. */
+function agreement(a, b, shift) {
+  const n = a.length;
+  let s = 0;
+  for (let i = 0; i < n; i++) s += Math.cos(a[i] - b[(i + shift) % n]);
+  return s / n;
 }
 
-export function computePLV(envelopeA, envelopeB) {
-  if (!envelopeA || !envelopeB) return 0;
-  const len = Math.min(envelopeA.length, envelopeB.length);
-  if (len < 16) return 0;
-  return phaseLockingValue(envelopeA.slice(0, len), envelopeB.slice(0, len));
+/** Togetherness of two lines with luck taken off, 0 to 1; null when a line is missing. */
+export function computePLV(phaseA, phaseB) {
+  if (!phaseA || !phaseB) return null;
+  const seen = agreement(phaseA, phaseB, 0);
+  const luck = mean(chanceShifts(phaseA.length).map(([k]) => Math.abs(agreement(phaseA, phaseB, k))));
+  return Math.max(0, Math.min(1, (seen - luck) / (1 - luck)));
 }
 
-export function computeTriunePLV(gutEnv, heartEnv, headEnv) {
-  const result = { triunePLV: null, plvGH: 0, plvHD: 0, plvGD: 0 };
-  const pairs = [
-    { a: gutEnv,   b: heartEnv, key: 'plvGH' },
-    { a: heartEnv, b: headEnv,  key: 'plvHD' },
-    { a: gutEnv,   b: headEnv,  key: 'plvGD' },
-  ];
-  let sum = 0, count = 0;
-  for (const { a, b, key } of pairs) {
-    if (a && b) {
-      const plv = computePLV(a, b);
-      result[key] = plv;
-      sum += plv;
-      count++;
-    }
-  }
-  result.triunePLV = count > 0 ? sum / count : null;
-  return result;
+/** @param {{gut, heart, head}} lines - from RegimeLines.get() */
+export function computeTriunePLV({ gut, heart, head }) {
+  const [g, h, d] = [gut, heart, head].map((x) => (x ? instantaneousPhase(x) : null));
+  const plvGH = computePLV(g, h), plvHD = computePLV(h, d), plvGD = computePLV(g, d);
+  const have = [plvGH, plvHD, plvGD].filter((v) => v !== null);
+  return { triunePLV: have.length ? mean(have) : null, plvGH, plvHD, plvGD };
 }
 
-// --- Harmonic lock v1.3 ---
+// --- Harmonic lock ---
 
 const HARMONIC_RATIOS = [
   9/8,   6/5,   9/7,   4/3,   3/2,   5/3,   9/5,   2/1,
   9/4,   3/1,   9/2,   6/1,   9/1,
 ];
-
-const HARMONIC_TOLERANCE = 0.015;
+const TOLERANCE = 0.015;
 const MIN_FREQ_SEPARATION_HZ = 0.01;
+const LUCKY_SHARE = 0.36; // of random pairs of speeds in this band that hit a ratio
+const CLEAR_SHARE = 0.5;  // of a line's movement that has to sit at one speed
 
-function matchesHarmonicRatio(ratio) {
-  for (const target of HARMONIC_RATIOS) {
-    if (Math.abs(ratio - target) / target < HARMONIC_TOLERANCE) return true;
-  }
-  return false;
+/** The one clear speed (Hz) of a line, or null when it has none. */
+export function clearSpeed(line) {
+  const N = 1024, n = Math.min(line.length, N), re = new Float64Array(N), im = new Float64Array(N);
+  for (let i = 0; i < n; i++) re[i] = line[i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / (n - 1)));
+  fftInPlace(re, im);
+  const p = (k) => re[k] * re[k] + im[k] * im[k], df = 4 / N;
+  let total = 0, at = 0;
+  for (let k = Math.round(0.03 / df); k <= Math.round(0.32 / df); k++) { total += p(k); if (!at || p(k) > p(at)) at = k; }
+  let near = 0;
+  for (let k = at - 5; k <= at + 5; k++) if (k > 0) near += p(k);
+  if (!(total > 0) || near / total < CLEAR_SHARE) return null;
+  const l = p(at - 1), c = p(at), r = p(at + 1), bend = l - 2 * c + r;
+  return (at + (Math.abs(bend) > 1e-12 ? 0.5 * (l - r) / bend : 0)) * df; // the top of the curve through three points
 }
 
-// ============================================================================
-// v1.3 NEW: parabolic interpolation around a PSD peak
-//
-// Given a PSD with peak at bin index `peakIdx`, fit a parabola through
-// (peakIdx-1, psd[peakIdx-1]), (peakIdx, psd[peakIdx]), (peakIdx+1, psd[peakIdx+1])
-// and return the interpolated peak frequency from the parabola vertex.
-//
-// Standard DSP technique. Reference: Smith & Serra, "PARSHL: An Analysis/
-// Synthesis Program for Non-Harmonic Sounds Based on a Sinusoidal Representation"
-// (Stanford CCRMA, 1987) — section on quadratic peak interpolation.
-//
-// The math:
-//   For a parabola y = a*x² + b*x + c fit through three equally-spaced points
-//   y[-1], y[0], y[+1], the vertex offset from the center sample is:
-//     offset = 0.5 * (y[-1] - y[+1]) / (y[-1] - 2*y[0] + y[+1])
-//   The true peak frequency is then:
-//     trueFreq = freqs[peakIdx] + offset * binWidth
-//
-// Returns the interpolated frequency, or the bin center if interpolation fails
-// (e.g. peak at array edge).
-// ============================================================================
-function parabolicInterpolatePeak(psd, freqs, peakIdx) {
-  // Edge case: peak at first or last bin — can't interpolate, return as-is
-  if (peakIdx <= 0 || peakIdx >= psd.length - 1) {
-    return freqs[peakIdx];
+/**
+ * Share of pairs whose speeds stand in a simple ratio, right now, with luck taken off.
+ * Can dip below zero for one moment: averaged over time, unrelated lines come to 0.
+ * @returns {number|null} null when fewer than two lines are measured
+ */
+export function detectHarmonicLock({ gut, heart, head }) {
+  const lines = [gut, heart, head].filter(Boolean);
+  if (lines.length < 2) return null;
+  const speeds = lines.map(clearSpeed).filter(Boolean);
+  let hits = 0, pairs = 0;
+  for (let i = 0; i < speeds.length; i++) for (let j = i + 1; j < speeds.length; j++) {
+    const hi = Math.max(speeds[i], speeds[j]), lo = Math.min(speeds[i], speeds[j]);
+    if (hi - lo < MIN_FREQ_SEPARATION_HZ) continue;
+    pairs++;
+    if (HARMONIC_RATIOS.some((r) => Math.abs(hi / lo - r) / r < TOLERANCE)) hits++;
   }
-
-  const yLeft   = psd[peakIdx - 1];
-  const yCenter = psd[peakIdx];
-  const yRight  = psd[peakIdx + 1];
-
-  // Denominator: zero when the three points are collinear (no real peak)
-  const denom = yLeft - 2 * yCenter + yRight;
-  if (Math.abs(denom) < 1e-12) {
-    return freqs[peakIdx]; // degenerate, fall back to bin center
-  }
-
-  // Vertex offset from center bin, in units of bins
-  const offset = 0.5 * (yLeft - yRight) / denom;
-
-  // Sanity check: parabolic interpolation should give offset in [-0.5, +0.5]
-  // for a real peak. If it's outside, the fit is unreliable.
-  if (offset < -0.5 || offset > 0.5) {
-    return freqs[peakIdx];
-  }
-
-  // Bin width — assume uniform spacing
-  const binWidth = freqs[peakIdx + 1] - freqs[peakIdx];
-
-  return freqs[peakIdx] + offset * binWidth;
+  return pairs ? (hits / pairs - LUCKY_SHARE) / (1 - LUCKY_SHARE) : 0;
 }
-
-// ============================================================================
-// detectHarmonicLock — v1.3
-//
-// Same interface as v1.2. Internal change: dominant frequency extraction
-// now uses parabolic interpolation for sub-bin resolution.
-// ============================================================================
-export function detectHarmonicLock(gutEnv, heartEnv, headEnv) {
-  const envelopes = [gutEnv, heartEnv, headEnv].filter(e => e && e.length >= 16);
-  if (envelopes.length < 2) return null;
-
-  // Find interpolated dominant frequency for each valid envelope
-  const domFreqs = envelopes.map(env => {
-    const { psd, freqs } = welchPSD(env, 4, Math.min(64, env.length));
-
-    // Find raw peak bin in the band of interest (0.01 to 1.5 Hz)
-    let peakIdx = -1;
-    let peakPower = -Infinity;
-    for (let i = 0; i < freqs.length; i++) {
-      if (freqs[i] >= 0.01 && freqs[i] <= 1.5 && psd[i] > peakPower) {
-        peakPower = psd[i];
-        peakIdx = i;
-      }
-    }
-    if (peakIdx < 0) return 0;
-
-    // v1.3: parabolic interpolation for sub-bin resolution
-    return parabolicInterpolatePeak(psd, freqs, peakIdx);
-  }).filter(f => f > 0.005);
-
-  if (domFreqs.length < 2) return null;
-
-  let harmonicCount = 0;
-  let totalPairs = 0;
-  let skippedClose = 0;
-
-  for (let i = 0; i < domFreqs.length; i++) {
-    for (let j = i + 1; j < domFreqs.length; j++) {
-      if (Math.abs(domFreqs[i] - domFreqs[j]) < MIN_FREQ_SEPARATION_HZ) {
-        skippedClose++;
-        continue;
-      }
-      const ratio = Math.max(domFreqs[i], domFreqs[j]) / Math.min(domFreqs[i], domFreqs[j]);
-      if (matchesHarmonicRatio(ratio)) harmonicCount++;
-      totalPairs++;
-    }
-  }
-
-  const result = totalPairs > 0 ? harmonicCount / totalPairs : 0;
-
-  // Debug: log inputs ~every 10 seconds (more verbose than v1.2 — shows interpolated freqs)
-  if (Math.random() < 0.1) {
-    console.log('HarmonicLock v1.3:', {
-      domFreqs: domFreqs.map(f => f.toFixed(5)),  // 5 decimal places to see sub-bin resolution
-      skippedClose,
-      totalPairs,
-      harmonicCount,
-      result: result.toFixed(3),
-    });
-  }
-
-  return result;
-}
-
-export { ENVELOPE_BANDS };

@@ -43,15 +43,17 @@ export function summarizeBaseline(coherenceSamples, featureSamples, bcsSamples, 
   for (const R of REGIMES) {
     const key = REGIME_KEYS[R];
     const vals = coh.map(s => s && s[key]).filter(v => v != null && isFinite(v));
+    // A part that was not measured has no mean. It is not zero.
     perRegime[R] = {
-      mean: vals.length ? +mean(vals).toFixed(3) : 0,
-      sd:   vals.length >= 2 ? +std(vals).toFixed(3) : 0,
+      mean: vals.length ? +mean(vals).toFixed(3) : null,
+      sd:   vals.length ? +std(vals).toFixed(3) : null,
+      n: vals.length,
     };
   }
 
   const harmVals = coh.map(s => s && (s.harm ?? s.harmonicLock)).filter(v => v != null && isFinite(v));
-  const harmMean = harmVals.length ? +mean(harmVals).toFixed(3) : 0;
-  const harmSd   = harmVals.length >= 2 ? +std(harmVals).toFixed(3) : 0;
+  const harmMean = harmVals.length ? +mean(harmVals).toFixed(3) : null;
+  const harmSd   = harmVals.length ? +std(harmVals).toFixed(3) : null;
 
   // Deficit majority over the baseline window (targeted-selection spec §3.1, §4.1).
   // Uses per-sample `deficit` field from coherence vectors. We count a regime
@@ -63,11 +65,11 @@ export function summarizeBaseline(coherenceSamples, featureSamples, bcsSamples, 
     if (d && deficitVotes[d] != null) deficitVotes[d]++;
   }
   const regimeVotes = [['GUT', deficitVotes.GUT], ['HEART', deficitVotes.HEART], ['HEAD', deficitVotes.HEAD]];
-  const topRegime = regimeVotes.sort((a, b) => b[1] - a[1] || perRegime[a[0]].mean - perRegime[b[0]].mean);
+  const topRegime = regimeVotes.sort((a, b) => b[1] - a[1] || (perRegime[a[0]].mean ?? 1) - (perRegime[b[0]].mean ?? 1));
   const deficitMajority = topRegime[0][1] > 0 ? topRegime[0][0] : null;
 
   const kuramotoVals = bcs.map(s => s && s.kuramoto).filter(v => v != null && isFinite(v));
-  const kuramotoMean = kuramotoVals.length ? +mean(kuramotoVals).toFixed(3) : 0;
+  const kuramotoMean = kuramotoVals.length ? +mean(kuramotoVals).toFixed(3) : null;
 
   // Spin strength series: one value per feature sample, joined to the nearest
   // BCS kuramoto in time. If BCS is sparse, fall back to the most recent one.
@@ -79,16 +81,18 @@ export function summarizeBaseline(coherenceSamples, featureSamples, bcsSamples, 
     const k = bcs[bcsIdx]?.kuramoto ?? 0;
     const h = f.heart?.hrvCoherence;
     const r = f.heart?.rmssd;
-    spinSeries.push(spinStrength({ hrvCoherence: h, rmssd: r, kuramoto: k }));
+    // Third factor: how strongly the heart's own wave turns. The old one, Kuramoto, sat near 1 for
+    // everybody because chance was never taken off it; now that it is, it is near 0 for everybody.
+    spinSeries.push(spinStrength({ hrvCoherence: h, rmssd: r, kuramoto: f.heart?.rhythm ?? k }));
   }
   const spinPeak = spinSeries.length ? Math.max(...spinSeries) : 0;
   const spinMean = spinSeries.length ? mean(spinSeries) : 0;
 
   const breathRates = feats.map(f => f.resp?.breathRate ?? f.respiration?.breathRate).filter(v => v != null && isFinite(v));
-  const hrvPeaks = feats.map(f => f.heart?.hrvPeakHz).filter(v => v != null && isFinite(v));
+  const hrvPeaks = feats.map(f => (f.heart?.peakFreq ?? f.heart?.hrvPeakHz)).filter(v => v != null && isFinite(v));
   const iafs = feats.map(f => f.head?.iaf).filter(v => v != null && isFinite(v));
 
-  const maxSd = Math.max(perRegime.GUT.sd, perRegime.HEART.sd, perRegime.HEAD.sd);
+  const maxSd = Math.max(perRegime.GUT.sd ?? 0, perRegime.HEART.sd ?? 0, perRegime.HEAD.sd ?? 0);
   const signalQuality = opts.signalQuality || (
     coh.length >= 30 && maxSd < 0.25 ? 'good' :
     coh.length >= 15 ? 'fair' : 'poor'

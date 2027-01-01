@@ -35,10 +35,10 @@
   "slope_veto_threshold": 3.0,
   "plateau_duration_low_sec": 30,
   "plateau_duration_high_sec": 15,
-  "session_max_duration_sec": 900,
+  "session_max_duration_sec": 1800,
   "session_min_duration_sec": 900,
   "regime_protocol_sec": {
-    "GUT":   { "min": 2400, "optimal": 2700 },
+    "GUT":   { "min": 1500, "optimal": 1800 },
     "HEART": { "min": 1500, "optimal": 1800 },
     "HEAD":  { "min": 900,  "optimal": 1200 }
   },
@@ -46,6 +46,7 @@
   "goal_sustain_duration_sec": 60,
   "success_min_duration_sec": 360,
   "sustain_ratio": 0.85,
+  "held_min_tcs": 30,
   "sustain_windows": 2,
   "trailing_max_windows": 3,
   "destabilization_k_std": 1.0,
@@ -58,6 +59,8 @@
   "bcs_significance_threshold": 64,
   "baseline_bcs_unified_sustain_ratio": 0.70,
   "hug_min_duration_sec": 45,
+  "hug_max_duration_sec": 180,
+  "quiet_hold_sec": 120,
   "hug_peak_lost_grace_sec": 3,
   "no_repetition_window": 5,
   "crossfade_duration_sec": 4,
@@ -74,10 +77,5 @@
     "kuramoto": 0.40,
     "shared_energy": 0.35,
     "mutual_info": 0.25
-  },
-  "regime_score_weights": {
-    "heart": { "hrv_coherence": 0.50, "rmssd": 0.25, "hf_norm": 0.25 },
-    "gut":   { "hf_power": 0.40, "sd1": 0.30, "rsa_amplitude": 0.30 },
-    "head":  { "alpha_power_norm": 0.35, "theta_alpha_ratio": 0.25, "hb_diff": 0.20, "neg_beta_power": 0.20 }
   }
 }

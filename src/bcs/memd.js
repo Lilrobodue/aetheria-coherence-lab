@@ -9,6 +9,9 @@
 // simultaneously. If three signals share many modes, they're expressions
 // of overlapping underlying processes.
 
+import { correlation } from '../math/stats.js';
+import { shiftLine } from '../coherence/lines.js';
+
 /**
  * Run Multivariate EMD on a multi-channel signal.
  * Simplified implementation: uses projection-based envelope estimation
@@ -83,7 +86,8 @@ export function multivariateEMD(channels, options = {}) {
 
 /**
  * Compute the shared mode energy fraction (Doc 5 §3.2).
- * An IMF is "shared" if it carries >10% of channel total energy in ALL channels.
+ * An IMF is "shared" if it carries >10% of channel total energy in ALL channels
+ * and the channels move together inside it.
  *
  * Returns a {value, quality, reason?} result so downstream consumers can
  * distinguish "no measurement" (null) from "zero coherence measured" (0).
@@ -98,55 +102,39 @@ export function multivariateEMD(channels, options = {}) {
  *   quality='ok' and means a legitimate "no shared modes detected" result.
  */
 export function sharedModeEnergyFraction(channels) {
-  const imfs = multivariateEMD(channels);
+  return sharedFromIMFs(multivariateEMD(channels), 0, 0);
+}
 
+/**
+ * The same measure from modes already found, with the second and third line slid by i2 and i3
+ * samples (0 = not slid). A mode counts by how well the three lines move together inside it:
+ * having a wave of the same size is not enough, it has to be the same wave.
+ */
+export function sharedFromIMFs(imfs, i2, i3) {
   // Path A: MEMD's residual-energy threshold broke the IMF loop before any
   // IMF was extracted. Near-zero input energy — sensor settling, flat
   // signal, or one channel disconnected. Not a real zero measurement.
   if (imfs.length === 0) {
     return { value: null, quality: 'low_variance', reason: 'memd_produced_no_imfs' };
   }
-
-  const nCh = channels.length;
-
-  // Total energy per channel
-  const totalEnergy = new Float64Array(nCh);
-  for (const imf of imfs) {
-    for (let c = 0; c < nCh; c++) {
-      for (let i = 0; i < imf.channels[c].length; i++) {
-        totalEnergy[c] += imf.channels[c][i] * imf.channels[c][i];
-      }
-    }
-  }
-
-  // Identify shared IMFs (>10% of total energy in ALL channels)
-  let sharedEnergy = 0;
-  let totalAllEnergy = 0;
-
-  for (const imf of imfs) {
-    const imfEnergy = new Float64Array(nCh);
-    let imfTotal = 0;
-    for (let c = 0; c < nCh; c++) {
-      for (let i = 0; i < imf.channels[c].length; i++) {
-        imfEnergy[c] += imf.channels[c][i] * imf.channels[c][i];
-      }
-      imfTotal += imfEnergy[c];
-    }
-    totalAllEnergy += imfTotal;
-
-    // Check if this IMF is "shared" — significant in ALL channels
-    const isShared = imfEnergy.every((e, c) => totalEnergy[c] > 0 && e / totalEnergy[c] > 0.10);
-    if (isShared) sharedEnergy += imfTotal;
-  }
+  const nCh = imfs[0].channels.length;
+  const energy = imfs.map((imf) => imf.channels.map((c) => c.reduce((s, v) => s + v * v, 0)));
+  const total = Array.from({ length: nCh }, (_, c) => energy.reduce((s, e) => s + e[c], 0));
+  const all = total.reduce((a, b) => a + b, 0);
 
   // Path B: degenerate — IMFs exist but all carry zero summed energy.
-  if (totalAllEnergy <= 0) {
-    return { value: null, quality: 'divide_by_zero', reason: 'all_imfs_zero_energy' };
-  }
+  if (all <= 0) return { value: null, quality: 'divide_by_zero', reason: 'all_imfs_zero_energy' };
 
-  // Path C: legitimate measurement. value may be 0 if no IMF qualified as
-  // "shared" — that's a real "no generative unity" result, not a dropout.
-  return { value: sharedEnergy / totalAllEnergy, quality: 'ok' };
+  // Path C: legitimate measurement. value may be 0: a real "nothing shared" result, not a dropout.
+  let shared = 0;
+  imfs.forEach((imf, m) => {
+    if (!energy[m].every((e, c) => total[c] > 0 && e / total[c] > 0.10)) return;
+    const ch = imf.channels.map((c, k) => (k === 0 ? c : shiftLine(c, k === 1 ? i2 : i3)));
+    let r = 0, pairs = 0;
+    for (let x = 0; x < nCh; x++) for (let y = x + 1; y < nCh; y++) { r += correlation(ch[x], ch[y]); pairs++; }
+    shared += Math.max(0, r / pairs) * energy[m].reduce((a, b) => a + b, 0);
+  });
+  return { value: shared / all, quality: 'ok' };
 }
 
 // --- Internal helpers ---

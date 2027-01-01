@@ -32,7 +32,25 @@ const REGIME_BRIDGES = {
  * @property {object}  [gutRolling]         Rolling 30s GUT coherence stats, for foundation gating.
  * @property {string}  [targetRegime]       Cached target regime from state machine.
  * @property {number[]} [targetRegimePeaks] TCS peaks achieved while playing targetRegime.
+ * @property {string[]} [measured]          Parts being measured. No tone is chosen for any other.
+ * @property {boolean} [anyLevel]           Deficit: work on the target even if it is already high.
  */
+
+const isMeasured = (ctx, regime) => !ctx.measured || ctx.measured.includes(regime);
+
+/** The lead regime, if it is measured, else any part that is. */
+function leadOf(ctx) {
+  const lead = ctx.coherence?.lead;
+  if (lead && lead !== 'NONE' && isMeasured(ctx, lead)) return lead;
+  return ctx.measured ? ctx.measured[0] : 'HEART';
+}
+
+/** The lowest part of the baseline that is measured now. */
+function lowestMeasured(ctx) {
+  const parts = {};
+  for (const r of REGIMES) if (isMeasured(ctx, r) && ctx.baseline?.[r]) parts[r] = ctx.baseline[r];
+  return deficitRegime(parts);
+}
 
 /**
  * Pick the first frequency from a regime, preferring a given digital root.
@@ -78,7 +96,8 @@ export function maintenanceProtocol(ctx) {
   // Only ever offer one completion tone per session.
   if (ctx.history && ctx.history.length > 0) return null;
 
-  const leadRegime = ctx.coherence?.lead || 'HEART';
+  const leadRegime = leadOf(ctx);
+  if (!leadRegime) return null;
   const pick = pickByRegimeAndRoot(ctx.library, leadRegime, 9, ctx.history, 0);
   if (!pick.freq) return null;
 
@@ -103,7 +122,8 @@ export function maintenanceProtocol(ctx) {
 
 /** Reinforcement: one gentle closing/completion tone in the lead regime. */
 export function reinforcementProtocol(ctx) {
-  const leadRegime = ctx.coherence?.lead || 'HEART';
+  const leadRegime = leadOf(ctx);
+  if (!leadRegime) return null;
   const root = ctx.history.length === 0 ? 9 : 3;
   const pick = pickByRegimeAndRoot(ctx.library, leadRegime, root, ctx.history);
   if (!pick.freq) return null;
@@ -119,13 +139,15 @@ export function reinforcementProtocol(ctx) {
 
 /** Deficit: prescribe only into the target (cached) lagging regime. */
 export function deficitProtocol(ctx) {
-  const target = ctx.targetRegime || resolveTargetRegime(ctx.baseline, ctx.classification, ctx.coherence);
+  let target = ctx.targetRegime || resolveTargetRegime(ctx.baseline, ctx.classification, ctx.coherence);
+  if (!isMeasured(ctx, target)) target = lowestMeasured(ctx);
+  if (!target) return null;
 
-  if (ctx.baseline && ctx.baseline[target] && ctx.baseline[target].mean > 0.70) {
+  if (!ctx.anyLevel && ctx.baseline && ctx.baseline[target] && ctx.baseline[target].mean > 0.70) {
     // Rare: the cached target was already coherent at baseline. Fall back to
     // deficitRegime of baseline (next lowest).
-    const fallback = deficitRegime(ctx.baseline);
-    if (fallback === target) return null;
+    const fallback = lowestMeasured(ctx);
+    if (!fallback || fallback === target || ctx.baseline[fallback].mean > 0.70) return null;
     return deficitProtocol({ ...ctx, targetRegime: fallback });
   }
 
@@ -157,6 +179,9 @@ export function deficitProtocol(ctx) {
 
 /** Foundation: GUT grounding sequence. Do not prescribe HEAD until GUT rolling-30s > 0.5. */
 export function foundationProtocol(ctx) {
+  // Grounding is measured with the chest strap. Without it, work on what is measured.
+  if (!isMeasured(ctx, 'GUT')) return deficitProtocol({ ...ctx, anyLevel: true });
+
   const gutCleared = (ctx.gutRolling?.mean ?? 0) > 0.5;
   const played = new Set(ctx.history.map(f => f.frequency_hz));
 
@@ -215,6 +240,9 @@ export function selectCrossRegimeEscalation(fromRegime, ctx) {
   // directly; here we simply signal "no escalation target" so the caller can
   // route to closing.
   if (fromRegime === 'HEAD') return null;
+
+  // Never escalate into a part that is not measured.
+  if (!isMeasured(ctx, bridgeDef.next)) return null;
 
   // Prefer the bridge tone (from-regime's root-9) if it hasn't played yet.
   if (!played.has(bridgeDef.bridge)) {

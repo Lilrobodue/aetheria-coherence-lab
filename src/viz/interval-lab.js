@@ -585,9 +585,9 @@ function drawCrossCorr(canvas, cascade, coherence) {
   // cascade coherence (step line, already 0..100)
   drawLine(ctx, cascade.map(p => [X(p.t), Y(p.score)]), '#ffd54f', true);
   // TCS (already ~0..100)
-  drawLine(ctx, coherence.filter(c => isFinite(c.tcs)).map(c => [X(c.t), Y(c.tcs)]), '#7c4dff', false);
+  drawLine(ctx, coherence.filter(c => c.tcs != null).map(c => [X(c.t), Y(c.tcs)]), '#7c4dff', false);
   // HEAD coherence (0..1 → scale to 0..100)
-  drawLine(ctx, coherence.filter(c => isFinite(c.head)).map(c => [X(c.t), Y(c.head * 100)]), '#42a5f5', false);
+  drawLine(ctx, coherence.filter(c => c.head != null).map(c => [X(c.t), Y(c.head * 100)]), '#42a5f5', false);
 
   ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.font = '10px monospace'; ctx.textAlign = 'center';
   ctx.fillText('session time (s)', m.l + pw / 2, h - 4);

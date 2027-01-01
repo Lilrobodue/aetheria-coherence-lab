@@ -98,7 +98,8 @@ export function resampleLinear(data, timestamps, targetRate) {
     if (j >= timestamps.length - 1) {
       outData[i] = data[data.length - 1];
     } else {
-      const frac = (t - timestamps[j]) / (timestamps[j + 1] - timestamps[j]);
+      const gap = timestamps[j + 1] - timestamps[j];
+      const frac = gap > 0 ? (t - timestamps[j]) / gap : 1; // two samples at one time: use the later
       outData[i] = data[j] + frac * (data[j + 1] - data[j]);
     }
   }

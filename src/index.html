@@ -63,7 +63,11 @@
       flex-shrink: 0;
     }
     .header-title { font-size: 13px; font-weight: bold; letter-spacing: 2px; color: var(--accent); }
-    .header-controls { display: flex; gap: 8px; align-items: center; }
+    .header-title { white-space: nowrap; margin-right: 16px; }
+    .header-controls { display: flex; gap: 8px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+    .header .btn { white-space: nowrap; }
+    #freq-selector { white-space: nowrap; }
+    #freq-selector select { max-width: 200px; }
     .btn {
       padding: 5px 12px; border: 1px solid var(--border); border-radius: 3px;
       background: var(--bg-panel); color: var(--text-primary); font-family: inherit;
@@ -86,7 +90,7 @@
     }
     .hug-slider input[type=range] {
       -webkit-appearance: none; appearance: none;
-      width: 80px; height: 18px; background: transparent;
+      width: 64px; height: 18px; background: transparent;
       accent-color: var(--accent);
     }
     .hug-slider .hug-label { color: var(--text-dim); }
@@ -232,21 +236,41 @@
     .cvb-indicator .cvb-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-dim); }
     .cvb-indicator.cvb-green .cvb-dot { background: var(--success); }
     .cvb-indicator.cvb-amber .cvb-dot { background: var(--warning); }
-    .cvb-indicator.cvb-red   .cvb-dot { background: var(--error); animation: pulse 1s infinite; }
-    .cvb-indicator .cvb-label { color: var(--text-dim); text-transform: uppercase; letter-spacing: 1.2px; }
+    .cvb-indicator .cvb-label { color: var(--text-secondary); }
 
-    /* Arrival-state summary modal */
-    .arrival-summary .modal-content { max-width: 520px; padding: 32px 28px; }
-    .arrival-summary h1 { margin-bottom: 16px; }
-    .arrival-summary .as-tagline { font-size: 14px; color: var(--text-primary); margin-bottom: 10px; text-align: center; }
-    .arrival-summary .as-protocol { font-size: 13px; color: var(--text-secondary); margin-bottom: 24px; text-align: center; }
-    .arrival-summary .as-actions { display: flex; gap: 12px; justify-content: center; }
+    /* Arrival-state card */
+    .arrival-summary {
+      grid-column: 1 / -1; background: var(--bg-panel);
+      border-bottom: 1px solid rgba(124,77,255,0.3); padding: 12px 16px;
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font-size: 12px;
+    }
+    .arrival-summary .as-title { color: var(--accent); font-weight: bold; letter-spacing: 1.5px; text-transform: uppercase; font-size: 10px; }
+    .arrival-summary .as-measured { color: var(--text-primary); }
+    .arrival-summary .as-tagline { color: var(--text-primary); }
+    .arrival-summary .as-protocol { color: var(--text-secondary); }
+    .arrival-summary .as-actions { display: flex; gap: 8px; margin-left: auto; }
     .arrival-summary .btn-accept { border-color: var(--success); color: var(--success); }
     .arrival-summary select.override-select {
       background: var(--bg-panel); color: var(--text-primary);
       border: 1px solid var(--border); border-radius: 3px;
-      padding: 6px 10px; font-family: inherit; font-size: 12px;
+      padding: 6px 10px; font-family: inherit; font-size: 12px; min-width: 0;
     }
+    .has-arrival { grid-template-rows: auto 1fr; }
+
+    /* What the session is doing when no tone plays */
+    .session-line {
+      flex-shrink: 0; padding: 10px 16px; font-size: 13px; color: var(--text-primary);
+      background: rgba(124,77,255,0.10); border-bottom: 1px solid rgba(124,77,255,0.3);
+    }
+
+    /* Stop stays in reach when the guide or another page is open over a running session */
+    #btn-stop-over {
+      display: none; position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+      transform: translateX(-50%); z-index: 10000; min-height: 48px; padding: 12px 28px;
+      background: #2a1018; border-color: var(--error); color: var(--error); font-size: 14px; border-radius: 6px;
+    }
+    body.in-session:has(.modal-overlay:not(.hidden)) #btn-stop-over { display: block; }
+    body.in-session .modal-overlay { padding-bottom: 88px; }
 
     /* Session Complete Modal */
     .session-complete-actions {
@@ -265,6 +289,8 @@
     }
     .tagger-confirm p { margin-bottom: 12px; }
     .tagger-confirm a { color: var(--success); }
+    .clear-confirm { background: rgba(255,193,7,0.08); border-color: rgba(255,193,7,0.3); }
+    .clear-confirm .modal-btn { margin-top: 12px; }
     .btn-open-tagger {
       display: inline-block; border-color: var(--success); color: var(--success);
       text-decoration: none; text-align: center;
@@ -427,7 +453,7 @@
       }
       .header-controls {
         width: 100%;
-        flex-wrap: wrap;
+        justify-content: flex-start;
         gap: 6px;
       }
 
@@ -442,7 +468,8 @@
 
       /* --- Heartbeat slider on mobile: larger, easier to grab --- */
       .hug-slider { padding: 8px 12px; font-size: 13px; min-height: 44px; border-radius: 6px; }
-      .hug-slider input[type=range] { width: 120px; height: 32px; }
+      .hug-slider { padding: 8px 10px; flex: 1; }
+      .hug-slider input[type=range] { width: 100%; min-width: 60px; height: 32px; }
 
       /* --- Info bar: readable on mobile --- */
       .info-bar {
@@ -453,6 +480,9 @@
 
       /* --- Reorder: coherence panel first, signals second --- */
       .main-grid > .panel.right-col { order: -1; }
+      .main-grid > .arrival-summary { order: -2; font-size: 13px; }
+      .arrival-summary .as-actions { margin-left: 0; width: 100%; }
+      .arrival-summary select.override-select { flex: 1; font-size: 14px; min-height: 44px; }
 
       /* --- Panels: mobile padding, no clip --- */
       .panel {
@@ -467,10 +497,12 @@
       /* --- Metrics: 2×2 grid --- */
       .metrics-row {
         display: grid;
-        grid-template-columns: 1fr 1fr;
+        grid-template-columns: repeat(6, 1fr);
         gap: 8px;
         padding: 10px 0;
       }
+      .metric-card { grid-column: span 2; min-width: 0; }
+      .metric-card:nth-child(n+4) { grid-column: span 3; }
       .metric-card { padding: 12px 8px; }
       .metric-label { font-size: 10px; }
       .metric-value { font-size: 24px; margin-top: 4px; }
@@ -592,6 +624,10 @@
     #links-modal .sim-card .sim-icon { font-size: 20px; margin-bottom: 4px; }
     #links-modal .sim-card h3 { font-size: 11px; font-weight: bold; line-height: 1.3; }
     #links-modal .sim-card p { font-size: 9px; color: var(--text-dim); margin-top: 2px; }
+    /* The device asks for less motion: nothing pulses, slides or fades. */
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+    }
     @media (max-width: 360px) {
       #links-modal .sim-grid { grid-template-columns: 1fr; }
     }
@@ -691,6 +727,8 @@
       <li>Have a history of seizures or epilepsy</li>
       <li>Have a pacemaker or other implanted cardiac device</li>
       <li>Have recent surgery or injury where sensors would contact the body</li>
+      <li>Have had a concussion or brain injury recently</li>
+      <li>Are very sensitive to sound</li>
       <li>Are experiencing an acute psychiatric condition where altered states could be destabilizing</li>
       <li>Are under 18 and using the tool without adult supervision</li>
     </ul>
@@ -720,7 +758,7 @@
     <h2>What You Need</h2>
     <ul>
       <li><span style="color:var(--heart-color)">Polar H10</span> chest strap — provides heart rate and R-R interval data</li>
-      <li><span style="color:var(--head-color)">Muse S (Gen 2)</span> headband — provides EEG, PPG, and fNIRS data</li>
+      <li><span style="color:var(--head-color)">Muse S Athena</span> headband — provides EEG, PPG, and fNIRS data</li>
       <li><span style="color:var(--gut-color)">Woojer Strap 3</span> (optional but recommended) — a sternum-worn haptic transducer that delivers low-frequency tactile resonance synchronized with audio. Connects via a powered 3.5mm splitter alongside headphones so both play from the same jack without latency. The Woojer completes the closed loop — your ears hear the coherence tones, your body feels them.</li>
       <li><span style="color:var(--accent)">Chrome browser</span> with Web Bluetooth support (Android, Windows, macOS, or ChromeOS)</li>
     </ul>
@@ -741,7 +779,7 @@
     </ul>
 
     <h2>Audio &amp; Haptic Delivery</h2>
-    <p>The Aetheria Coherence Lab delivers each prescribed frequency as a binaural pair — one carrier to the left ear, a slightly different carrier to the right ear. Your brain perceives the frequency difference as a subtle pulsing tone (the "beat frequency"). When you also run a Woojer through a powered 3.5mm splitter, the Woojer receives the summed stereo signal and delivers the same frequencies as tactile resonance against your sternum.</p>
+    <p>The Aetheria Coherence Lab delivers each prescribed frequency as a binaural pair — one carrier to the left ear, a slightly different carrier to the right ear. You hear two steady tones, one in each ear. The distance between them is the prescribed frequency (tones above 963 Hz are first lowered by octaves). It is too fast to hear as a pulse. When you also run a Woojer through a powered 3.5mm splitter, the Woojer receives the summed stereo signal and delivers the same frequencies as tactile resonance against your sternum.</p>
     <p>This means each session engages three channels of the same prescription simultaneously: the ears (binaural carriers), the body (haptic resonance), and the nervous system (coherence policy responding to your live biosignals). No channel leads or lags — the powered splitter ensures they're all in sync.</p>
     <p><strong>Recommended setup:</strong></p>
     <ul>
@@ -756,14 +794,14 @@
     <p>Every Aetheria session ends with a ritual closing signature called the "biofield hug."</p>
     <p>When the adaptive policy determines the session has reached its natural completion — either through sustained coherence at a peak frequency, or through three consecutive pivot events that suggest diminishing returns — the system enters a closing state. It holds your peak-coherence prescription for at least 45 seconds, then transitions to a held HEART-regime carrier (typically 1206 Hz · Gateway Integration).</p>
     <p>The final three seconds of every session deliver three heartbeats through the Woojer: a low-frequency LUB-dub pattern that slows and softens across the three cycles. This is the system's way of closing the loop in the body's own language — ending not with silence but with the pulse of life itself, gently fading.</p>
-    <p>If you're wearing the Woojer, you'll feel this directly on your sternum. If you're only wearing headphones, you'll hear it as a soft rhythmic bass. Either way, let it complete. Don't stop the session during the heartbeat hug — it's the dopamine release window that helps the nervous system consolidate the experience.</p>
+    <p>If you're wearing the Woojer, you'll feel this directly on your sternum. If you're only wearing headphones, you'll hear it as a soft rhythmic bass. Let it play to the end if it feels good, and stop whenever you want.</p>
 
     <h2>After Your Session</h2>
     <p>When you stop a session (or it closes gracefully after the heartbeat hug), a completion screen appears with three options:</p>
     <ul>
       <li><strong>Download Full Session</strong> &mdash; saves the complete session JSON with all raw biosignals to your device. This is your primary data file.</li>
       <li><strong>Export for Tagger</strong> &mdash; saves a smaller, filtered version containing only your coherence metrics, state transitions, and prescriptions &mdash; no raw sensor data. This file is designed for upload to the Session Tagger.</li>
-      <li><strong>Start New Session</strong> &mdash; dismisses the completion screen so you can begin again.</li>
+      <li><strong>Start New Session</strong> &mdash; clears this session so you can begin again. It asks first if you have not downloaded it.</li>
     </ul>
     <p><strong>What is the Session Tagger?</strong> The <a id="tutorial-tagger-link" href="#" target="_blank" rel="noopener noreferrer" style="color:var(--success)">Aetheria Session Tagger</a> is a companion app where you add subjective context to your sessions &mdash; how you felt, what you noticed, what shifted. The Coherence Lab captures what your body did; the Tagger captures what you experienced. Together they form the complete picture.</p>
     <p>You can export for the Tagger at any time from the completion screen. Your data stays on your device unless you explicitly choose to upload it.</p>
@@ -774,7 +812,7 @@
     <ul>
       <li><span style="color:var(--head-color)">HEAD</span> (outer, blue) — EEG-derived coherence</li>
       <li><span style="color:var(--heart-color)">HEART</span> (middle, green) — HRV-derived coherence</li>
-      <li><span style="color:var(--gut-color)">GUT</span> (inner, orange) — PPG/fNIRS-derived coherence</li>
+      <li><span style="color:var(--gut-color)">GUT</span> (inner, orange) — from the chest strap: how much your heartbeat swings with your breath</li>
     </ul>
     <p>The <strong>TCS</strong> (Total Coherence Score) in the center is the combined measure across all three regimes. Below it, <strong>BCS</strong> (Biofield Coherence Score), <strong>PLV</strong> (Phase Locking Value), and <strong>Lead</strong> show cross-regime synchronization metrics.</p>
 
@@ -800,6 +838,7 @@
 <div id="session-complete-modal" class="modal-overlay hidden">
   <div class="modal-content">
     <h1>Session Complete</h1>
+    <p id="session-complete-message" class="emphasis"></p>
     <p>Your session data has been recorded. Choose what to do next.</p>
 
     <div class="session-complete-actions">
@@ -812,6 +851,12 @@
       <button id="btn-new-session" class="modal-btn session-action-btn btn-dismiss">
         Start New Session
       </button>
+    </div>
+
+    <div id="clear-confirm" class="tagger-confirm clear-confirm hidden" role="alertdialog" aria-label="This session is not downloaded yet">
+      <p>You have not downloaded this session yet. Starting a new one deletes it from this browser.</p>
+      <button id="btn-clear-no" class="modal-btn session-action-btn">Keep it</button>
+      <button id="btn-clear-yes" class="modal-btn session-action-btn btn-dismiss">Delete it and go on</button>
     </div>
 
     <div id="tagger-export-confirm" class="tagger-confirm hidden">
@@ -1067,6 +1112,8 @@
   </div>
 </div>
 
+<button id="btn-stop-over" class="btn">Stop Session</button>
+
 <div class="app">
 
   <!-- Header -->
@@ -1079,9 +1126,14 @@
       <button id="btn-connect-h10" class="btn btn-connect">Connect H10</button>
       <button id="btn-connect-muse" class="btn btn-connect">Connect Muse</button>
       <button id="btn-start" class="btn btn-start" disabled>Start Session</button>
-      <span class="hug-slider" title="Closing heartbeat strength (Woojer). 1.0× is the original; boost for felt-through-clothing.">
+      <span class="hug-slider" title="Volume of the tones and the heartbeat">
+        <span class="hug-label">Volume</span>
+        <input type="range" id="volume" min="0" max="100" step="1" value="50" aria-label="Volume">
+        <span class="hug-value" id="volume-value">50%</span>
+      </span>
+      <span class="hug-slider" title="Closing heartbeat strength, compared with the tone. 1.0× is as strong as the tone.">
         <span class="hug-label">Hug</span>
-        <input type="range" id="hug-strength" min="0.5" max="3.0" step="0.1" value="1.0" aria-label="Closing heartbeat strength">
+        <input type="range" id="hug-strength" min="0.5" max="1.4" step="0.1" value="1.0" aria-label="Closing heartbeat strength">
         <span class="hug-value" id="hug-value">1.0&times;</span>
       </span>
       <span style="margin-left:8px;border-left:1px solid rgba(255,255,255,0.1);padding-left:8px;" id="freq-selector"></span>
@@ -1124,21 +1176,27 @@
       <span class="ac-label">Arrival</span>
       <span class="ac-value" id="arrival-chip-value">--</span>
     </span>
-    <span id="cvb-indicator" class="cvb-indicator" title="Live coherence vs baseline">
+    <span id="cvb-indicator" class="cvb-indicator" title="How your readings compare with your first minutes">
       <span class="cvb-dot"></span>
-      <span class="cvb-label" id="cvb-label">CvB</span>
+      <span class="cvb-label" id="cvb-label"></span>
     </span>
   </div>
 
-  <!-- Arrival-state summary modal (shows once after baseline classifies) -->
-  <div id="arrival-summary-modal" class="modal-overlay arrival-summary hidden">
-    <div class="modal-content">
-      <h1>Arrival State</h1>
+  <!-- One plain line: why nothing is playing, or what to check -->
+  <div id="session-line" class="session-line hidden" role="status"></div>
+
+  <!-- Main content -->
+  <div class="main-grid">
+
+    <!-- Arrival-state card (shows once after baseline classifies). In the page, not over it: Stop stays in reach. -->
+    <div id="arrival-summary-modal" class="arrival-summary hidden">
+      <div class="as-title">Arrival State</div>
+      <div class="as-measured" id="as-measured">--</div>
       <div class="as-tagline" id="as-tagline">--</div>
       <div class="as-protocol" id="as-protocol">--</div>
       <div class="as-actions">
         <button id="btn-arrival-accept" class="btn btn-accept">Accept</button>
-        <select id="override-select" class="override-select">
+        <select id="override-select" class="override-select" aria-label="Override protocol">
           <option value="">Override protocol…</option>
           <option value="regulated_active">Maintenance (regulated_active)</option>
           <option value="regulated_stable">Reinforcement (regulated_stable)</option>
@@ -1147,10 +1205,6 @@
         </select>
       </div>
     </div>
-  </div>
-
-  <!-- Main content -->
-  <div class="main-grid">
 
     <!-- Left: Signals (collapsible drawer on mobile) -->
     <div class="panel">
@@ -1179,9 +1233,14 @@
           <div class="metric-unit">ms</div>
         </div>
         <div class="metric-card">
+          <div class="metric-label">Breathing</div>
+          <div class="metric-value" id="metric-breath" style="color:var(--heart-color)">--</div>
+          <div class="metric-unit">per minute</div>
+        </div>
+        <div class="metric-card">
           <div class="metric-label">EEG</div>
           <div class="metric-value" id="metric-eeg-quality" style="color:var(--head-color)">--</div>
-          <div class="metric-unit">quality</div>
+          <div class="metric-unit" id="metric-eeg-unit">touching</div>
         </div>
         <div class="metric-card">
           <div class="metric-label">PPG</div>
@@ -1237,21 +1296,6 @@
       }
     });
 
-    // Heartbeat-strength slider — persists to localStorage, consumed by
-    // DeliveryCoordinator.playHeartbeat() at session close.
-    const hugInput = document.getElementById('hug-strength');
-    const hugValue = document.getElementById('hug-value');
-    const savedStrength = parseFloat(localStorage.getItem('aetheria_heartbeat_strength'));
-    if (isFinite(savedStrength) && savedStrength >= 0.5 && savedStrength <= 3.0) {
-      hugInput.value = savedStrength.toString();
-      hugValue.innerHTML = `${savedStrength.toFixed(1)}&times;`;
-    }
-    hugInput.addEventListener('input', () => {
-      const v = parseFloat(hugInput.value);
-      hugValue.innerHTML = `${v.toFixed(1)}&times;`;
-      localStorage.setItem('aetheria_heartbeat_strength', v.toFixed(1));
-    });
-
     // Links & Resources — toggled via header "☍" button
     const linksModal = document.getElementById('links-modal');
     document.getElementById('btn-links').addEventListener('click', () => {
@@ -1275,6 +1319,12 @@
 <script>
   window.addEventListener('load', () => {
     if ('serviceWorker' in navigator) {
+      // A new version has just arrived and nothing has started yet: load it whole, page and scripts together.
+      const hadOne = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        const gate = document.getElementById('disclaimer-modal');
+        if (hadOne && gate && !gate.classList.contains('hidden')) location.reload();
+      });
       navigator.serviceWorker.register('./service-worker.js')
         .then(reg => console.log('[SW] registered, scope:', reg.scope))
         .catch(err => console.warn('[SW] registration failed:', err));

@@ -2,6 +2,8 @@
 // Lightweight Canvas-based plot helper. Redraws at configurable FPS.
 // Handles: time-series line plots, auto-scaling Y axis, grid lines, labels.
 
+const QUIET_SEC = 8;
+
 export class PlotBase {
   constructor(canvas, options = {}) {
     this.canvas = canvas;
@@ -85,6 +87,19 @@ export class PlotBase {
     }
   }
 
+  // Replace a whole series with a window of samples that ends at endTimestamp
+  setWindow(seriesIndex, values, endTimestamp, sampleInterval) {
+    const s = this._series[seriesIndex];
+    if (!s) return;
+    const n = Math.min(values.length, s.capacity), from = values.length - n;
+    for (let i = 0; i < n; i++) {
+      s.data[i] = values[from + i];
+      s.timestamps[i] = endTimestamp - (n - 1 - i) * sampleInterval;
+    }
+    s.count = n;
+    s.head = n % s.capacity;
+  }
+
   // Get ordered samples within the visible time window (for drawing)
   _getVisibleSamples(series, tMin, tMax) {
     const s = series;
@@ -112,9 +127,11 @@ export class PlotBase {
 
   start() {
     if (this._animFrameId) return;
+    // "Reduce motion" on the device: the graphs step once a second instead of gliding.
+    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     const loop = () => {
       const now = performance.now();
-      if (now - this._lastDrawTime >= 1000 / this.options.fps) {
+      if (now - this._lastDrawTime >= (calm?.matches ? 1000 : 1000 / this.options.fps)) {
         this._draw();
         this._lastDrawTime = now;
       }
@@ -146,6 +163,12 @@ export class PlotBase {
     // Clear
     ctx.fillStyle = options.backgroundColor;
     ctx.fillRect(0, 0, w, h);
+
+    // Nothing new for a while: the sensor has gone quiet, so the old line comes down.
+    const now = performance.now() / 1000;
+    for (const s of this._series) {
+      if (s.count > 0 && now - s.timestamps[(s.head - 1 + s.capacity) % s.capacity] > QUIET_SEC) s.head = s.count = 0;
+    }
 
     if (this._series.length === 0 || this._series.every(s => s.count === 0)) {
       // Show plot title even while waiting so panels are identifiable
@@ -272,7 +295,7 @@ export class PlotBase {
         const x = w - margin.right - 5;
         const y = margin.top + 12 + i * 14;
         ctx.fillStyle = s.color;
-        ctx.fillRect(x - 40, y - 8, 8, 8);
+        ctx.fillRect(x - ctx.measureText(s.label).width - 13, y - 8, 8, 8);
         ctx.fillStyle = options.labelColor;
         ctx.fillText(s.label, x, y);
       }

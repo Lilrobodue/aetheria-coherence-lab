@@ -6,12 +6,13 @@
 // Runs at ~0.1 Hz (every 10-15 seconds) — slower than TCS because
 // the computations (especially MEMD) are heavier. BCS is observational
 // only — it watches the session but doesn't drive decisions.
+//
+// Every part has chance taken off, measured with slid-apart copies of the same three lines:
+// 0 = no more than luck, 100 = fully shared. A flat or missing line gives no reading at all.
 
-import { kuramotoFromEnvelopes } from './kuramoto.js';
-import { sharedModeEnergyFraction } from './memd.js';
-import { meanPairwiseNMI } from './mutual-information.js';
+import { sharedAboveChance } from './shared.js';
 import { PhaseTransitionDetector } from './phase-transition.js';
-import { lowpass, resampleLinear } from '../math/filters.js';
+import { RegimeLines } from '../coherence/lines.js';
 
 /**
  * Compose BCS from its three components, tolerating a null sharedEnergy.
@@ -53,13 +54,8 @@ export class BCSEngine {
     this._interval = null;
     this._unsubscribers = [];
 
-    // Envelope histories (rolling 60s at 1 Hz from features)
-    this._gutValues = [];
-    this._gutTimestamps = [];
-    this._heartValues = [];
-    this._heartTimestamps = [];
-    this._headValues = [];
-    this._headTimestamps = [];
+    // The three lines over the last minute, from the 1 Hz features.
+    this._lines = new RegimeLines();
 
     // BCS history kept for any future analysis (rolling buffer).
     this._bcsHistory = [];
@@ -95,26 +91,7 @@ export class BCSEngine {
     this._unsubscribers.push(
       this.bus.subscribe('Aetheria_Features', (p) => {
         if (p.type !== 'all_features') return;
-        const t = p.timestamp;
-
-        // Gut envelope: RSA amplitude or HF power
-        if (p.gut?.rsaAmplitude != null) {
-          this._gutValues.push(p.gut.rsaAmplitude);
-          this._gutTimestamps.push(t);
-        }
-        // Heart envelope: mean HR
-        if (p.heart?.meanHR != null) {
-          this._heartValues.push(p.heart.meanHR);
-          this._heartTimestamps.push(t);
-        }
-        // Head envelope: alpha power
-        if (p.head?.alphaPowerNorm != null) {
-          this._headValues.push(p.head.alphaPowerNorm);
-          this._headTimestamps.push(t);
-        }
-
-        // Trim to 60 seconds
-        this._trimTo60s();
+        this._lines.add(p, p.timestamp);
       })
     );
 
@@ -137,12 +114,7 @@ export class BCSEngine {
    * and phase-transition detector state would carry forward.
    */
   reset() {
-    this._gutValues = [];
-    this._gutTimestamps = [];
-    this._heartValues = [];
-    this._heartTimestamps = [];
-    this._headValues = [];
-    this._headTimestamps = [];
+    this._lines.reset();
     this._bcsHistory = [];
     this._ptDetector.reset();
     this._sessionStartSec = null;
@@ -153,51 +125,19 @@ export class BCSEngine {
     console.log('BCSEngine: reset for new session');
   }
 
-  _trimTo60s() {
-    const bufs = [
-      [this._gutValues, this._gutTimestamps],
-      [this._heartValues, this._heartTimestamps],
-      [this._headValues, this._headTimestamps]
-    ];
-    for (const [vals, times] of bufs) {
-      while (times.length > 60) { vals.shift(); times.shift(); }
-    }
-  }
-
   _compute() {
-    // Need at least 20 samples in each envelope
-    if (this._gutValues.length < 20 || this._heartValues.length < 20 || this._headValues.length < 20) {
-      return;
+    const { gut, heart, head } = this._lines.get();
+    let m = { kuramoto: NaN, sharedEnergy: null, sharedEnergyQuality: 'low_variance', mutualInfo: NaN };
+    if (gut && heart && head) {
+      try {
+        m = sharedAboveChance([gut, heart, head]);
+      } catch (e) {
+        console.warn('BCS error:', e.message);
+        m.sharedEnergyQuality = 'nan_guard';
+      }
     }
-
-    // Resample envelopes to common 4 Hz grid
-    const gutEnv = this._makeEnvelope(this._gutValues, this._gutTimestamps);
-    const heartEnv = this._makeEnvelope(this._heartValues, this._heartTimestamps);
-    const headEnv = this._makeEnvelope(this._headValues, this._headTimestamps);
-
-    if (!gutEnv || !heartEnv || !headEnv) return;
-
-    // 1. Kuramoto order parameter (phase unity)
-    const kuramoto = kuramotoFromEnvelopes(gutEnv, heartEnv, headEnv);
-
-    // 2. Shared mode energy fraction (generative unity via MEMD).
-    // Calibrated 2026-04-17 after session analysis: sharedModeEnergyFraction
-    // now returns {value, quality} so we can distinguish null ("no
-    // measurement") from a legitimate numeric 0 ("no shared modes").
-    let seResult;
-    try {
-      seResult = sharedModeEnergyFraction([gutEnv, heartEnv, headEnv]);
-    } catch (e) {
-      console.warn('BCS MEMD error:', e.message);
-      seResult = { value: null, quality: 'nan_guard', reason: e.message };
-    }
-    // Defensive: any non-finite number becomes null + nan_guard.
-    if (seResult.value != null && !isFinite(seResult.value)) {
-      seResult = { value: null, quality: 'nan_guard', reason: 'non_finite' };
-    }
-
-    // 3. Normalized mutual information (informational unity)
-    const mutualInfo = meanPairwiseNMI([gutEnv, heartEnv, headEnv]);
+    const { kuramoto, mutualInfo } = m;
+    const seResult = { value: m.sharedEnergy, quality: m.sharedEnergyQuality };
 
     // Composite BCS — if SE is null, rescale K+MI weights to fill the gap.
     const w = this.config.bcs_weights || { kuramoto: 0.40, shared_energy: 0.35, mutual_info: 0.25 };
@@ -218,12 +158,14 @@ export class BCSEngine {
     this.latestBCSQuality = bcsQuality;
 
     // Track BCS history (kept for analytics) and update the hysteresis
-    // phase-transition detector. Null BCS samples are passed through as-is
-    // so the detector can hold state without being tricked by synthetic zeros.
+    // phase-transition detector. With no reading there is nothing to call unified,
+    // so the detector starts over.
     const nowSec = performance.now() / 1000;
     if (bcs != null) {
       this._bcsHistory.push({ time: nowSec, bcs });
       if (this._bcsHistory.length > 200) this._bcsHistory.shift();
+    } else {
+      this._ptDetector.reset();
     }
 
     const sessionAge = this._sessionStartSec != null
@@ -258,17 +200,6 @@ export class BCSEngine {
 
     const fmt = (v, d = 2) => v == null ? 'N/A' : v.toFixed(d);
     console.log(`BCS: ${fmt(bcs, 1)} [${bcsQuality}] (K:${fmt(kuramoto)} E:${fmt(seResult.value)}${seResult.quality !== 'ok' ? `/${seResult.quality}` : ''} MI:${fmt(mutualInfo)})` +
-      (this.phaseTransition.detected ? ` *** PHASE TRANSITION: +${this.phaseTransition.magnitude} ***` : ''));
-  }
-
-  _makeEnvelope(values, timestamps) {
-    if (values.length < 16) return null;
-    const { data } = resampleLinear(values, timestamps, 4);
-    if (data.length < 16) return null;
-    try {
-      return lowpass(data, 0.5, 4);
-    } catch {
-      return data;
-    }
+      (this.phaseTransition.detected ? ` *** PHASE TRANSITION ***` : ''));
   }
 }

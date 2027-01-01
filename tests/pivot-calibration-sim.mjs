@@ -333,7 +333,6 @@ function runSimulation(baseProfile, label, opts = {}) {
         prescriptionPeaks.push(tcsMaxInState);
         if (tcsMaxInState > sessionMaxTcs) {
           sessionMaxTcs = tcsMaxInState;
-          prescriptionOfSessionMax = metrics.prescriptionsPlayed;
         }
 
         // CLOSE_ON_UNIFIED_COHERENCE — priority 1.

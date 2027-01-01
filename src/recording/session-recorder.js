@@ -6,6 +6,8 @@
 // The recording is the labeled training data for the eventual v2 ML policy
 // and can be replayed through the system for threshold tuning.
 
+import { SCORE_VERSION } from '../coherence/coherence-vector.js';
+
 export class SessionRecorder {
   constructor(bus, sessionId, userId) {
     this.bus = bus;
@@ -38,6 +40,11 @@ export class SessionRecorder {
       startTime: null,
       endTime: null,
       softwareVersion: '1.0.0',
+      // What the scores in this file mean. Files without this field are scale 1: the scale moved at
+      // the end of the baseline and chance was not taken off. Never average or graph the two together.
+      scoreVersion: SCORE_VERSION,
+      endReason: null,
+      holds: [],
       sensors: [],
       baseline: null,
     };
@@ -65,10 +72,13 @@ export class SessionRecorder {
     this._startTime = performance.now() / 1000;
     this._metadata.startTime = new Date().toISOString();
 
+    // A value that was not measured is saved as null, never as 0.
+    const round = (v, d) => v == null || !isFinite(v) ? null : +v.toFixed(d);
+
     // Subscribe to all relevant streams
     this._sub('Aetheria_RR', (p) => {
       this._streams.rr.push({
-        t: this._relTime(p.timestamp),
+        t: this._relTime(p.beat_t ?? p.timestamp), // when the beat happened
         hr: p.hr_bpm,
         rr: p.rr_ms
       });
@@ -95,7 +105,7 @@ export class SessionRecorder {
       const v = p.batch ? p.batch[p.batch.length - 1] : p.value;
       this._streams.ppg.push({
         t: this._relTime(p.timestamp),
-        v: +(v || 0).toFixed(3),
+        v: round(v, 3),
         hr: p.heartRate
       });
     });
@@ -116,6 +126,9 @@ export class SessionRecorder {
         heart: p.heart ? { ...p.heart } : null,
         gut: p.gut ? { ...p.gut } : null,
         head: p.head ? {
+          alphaAbove: p.head.alphaAbove,
+          thetaAbove: p.head.thetaAbove,
+          betaAbove: p.head.betaAbove,
           alphaPowerNorm: p.head.alphaPowerNorm,
           thetaAlphaRatio: p.head.thetaAlphaRatio,
           frontalAlphaAsymmetry: p.head.frontalAlphaAsymmetry,
@@ -123,7 +136,8 @@ export class SessionRecorder {
           hbDiff: p.head.hbDiff,
           iaf: p.head.iaf
         } : null,
-        resp: p.respiration || null
+        resp: p.respiration || null,
+        sensors: p.sensors ? { strap: p.sensors.strap, headband: p.sensors.headband, touching: p.sensors.eeg?.count ?? 0 } : null
       });
     });
 
@@ -131,12 +145,13 @@ export class SessionRecorder {
     this._sub('Aetheria_Coherence', (p) => {
       this._streams.coherence.push({
         t: this._relTime(p.timestamp),
-        tcs: +((p.tcs || 0).toFixed(1)),
-        gut: +((p.gut || 0).toFixed(3)),
-        heart: +((p.heart || 0).toFixed(3)),
-        head: +((p.head || 0).toFixed(3)),
-        plv: +((p.triunePLV || 0).toFixed(3)),
-        harm: +((p.harmonicLock || 0).toFixed(3)),
+        tcs: round(p.tcs, 1),
+        parts: p.parts ?? null,
+        gut: round(p.gut, 3),
+        heart: round(p.heart, 3),
+        head: round(p.head, 3),
+        plv: round(p.triunePLV, 3),
+        harm: round(p.harmonicLock, 3),
         deficit: p.deficit,
         lead: p.lead,
         phase: this._currentPhase,
@@ -147,7 +162,6 @@ export class SessionRecorder {
     // Calibrated 2026-04-17 after session analysis: preserve null for
     // no-measurement ticks instead of coercing to 0 — downstream consumers
     // must distinguish "no measurement" from "zero measurement."
-    const round = (v, d) => v == null ? null : +v.toFixed(d);
     this._sub('Aetheria_BCS', (p) => {
       const pt = p.phaseTransition || {};
       this._streams.bcs.push({
@@ -182,6 +196,8 @@ export class SessionRecorder {
         if (p.selection_rationale != null)      rec.selection_rationale = p.selection_rationale;
         this._streams.state.push(rec);
       }
+      if (p.type === 'hold' && p.reason) this._metadata.holds.push({ t: this._relTime(p.timestamp), reason: p.reason });
+      if (p.type === 'session_complete') this._metadata.endReason = p.reason;
       if (p.type === 'phase') {
         this._currentPhase = p.phase;
         if (p.classification) this._currentClassification = p.classification;

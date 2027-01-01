@@ -2,88 +2,66 @@
 // Orchestrates all feature extraction at 1 Hz.
 // Subscribes to raw sensor streams via the event bus, maintains rolling
 // buffers, computes features from Doc 2, and publishes to Aetheria_Features.
+//
+// A part that is not measured right now is null. It is published every second either way, so a
+// strap or headband that goes quiet clears its numbers instead of leaving the last ones up.
 
+import { readBeats, BEAT_WINDOW_SEC } from './beat-spectrum.js';
+import { BeatClock } from './rr-clean.js';
 import { computeHeartFeatures } from './heart-features.js';
 import { computeGutFeatures } from './gut-features.js';
+import { EegContact, EEG_CHANNELS } from './eeg-contact.js';
 import { computeHeadFeatures } from './head-features.js';
-import { estimateRespiration } from './respiration.js';
+import { breathingFromBeats } from './respiration.js';
 
-const WINDOW_SEC = 60; // rolling window for feature computation
-const UPDATE_HZ = 1;   // feature update rate
+const UPDATE_HZ = 1;       // feature update rate
+const KEEP_SEC = BEAT_WINDOW_SEC + 6;
+const QUIET_BEAT_SEC = 7;  // no heartbeat for this long: the strap has gone quiet
+const QUIET_EEG_SEC = 5;   // no brain signal for this long: the headband has gone quiet
 
 export class FeatureEngine {
-  /**
-   * @param {EventBus} bus
-   * @param {SensorHealthMonitor} [health] - optional; when provided, stale
-   *   sensor streams are detected and their buffers cleared so downstream
-   *   feature functions return null instead of stale values.
-   */
-  constructor(bus, health) {
+  /** @param {EventBus} bus */
+  constructor(bus) {
     this.bus = bus;
-    this._health = health || null;
     this._interval = null;
     this._unsubscribers = [];
-
-    // Rolling buffers
-    this._rr = { values: [], timestamps: [] };
-    this._eeg = { TP9: [], AF7: [], AF8: [], TP10: [] };
-    this._ppg = [];
+    this._clearBuffers();
     this._fnirsLatest = null;
-
-    // Baseline (set during BASELINE state)
-    this._baseline = null;
     this._iaf = null;
-
-    // Latest computed features
     this.latestFeatures = null;
   }
 
+  _clearBuffers() {
+    this._rr = { values: [], timestamps: [] };
+    this._beatClock = new BeatClock();
+    this._lastBeatAt = -Infinity;
+    this._contact = new EegContact();
+    this._lastEegAt = -Infinity;
+  }
+
   start() {
-    // Subscribe to sensor streams
     this._unsubscribers.push(
       this.bus.subscribe('Aetheria_RR', (p) => {
-        if (p.rr_ms !== null && p.rr_ms > 0) {
-          this._rr.values.push(p.rr_ms);
-          this._rr.timestamps.push(p.timestamp);
-          this._trimBuffer(this._rr, WINDOW_SEC);
-        }
-      })
-    );
+        if (!(p.rr_ms > 0)) return;
+        const t = p.beat_t ?? this._beatClock.add([p.rr_ms], p.timestamp)[0];
+        this._rr.values.push(p.rr_ms);
+        this._rr.timestamps.push(t);
+        this._lastBeatAt = p.timestamp;
+        while (this._rr.timestamps[0] < t - KEEP_SEC) { this._rr.values.shift(); this._rr.timestamps.shift(); }
+      }),
 
-    this._unsubscribers.push(
       this.bus.subscribe('Aetheria_EEG', (p) => {
-        // Handle batched EEG data
+        this._lastEegAt = p.timestamp;
         if (p.batch) {
-          for (const ch of Object.keys(p.batch)) {
-            if (this._eeg[ch]) {
-              const vals = p.batch[ch];
-              for (let i = 0; i < vals.length; i++) this._eeg[ch].push(vals[i]);
-              if (this._eeg[ch].length > 1024) this._eeg[ch] = this._eeg[ch].slice(-1024);
-            }
-          }
-        } else if (p.channel && this._eeg[p.channel]) {
-          // Legacy single-sample format
-          this._eeg[p.channel].push(p.value);
-          if (this._eeg[p.channel].length > 1024) this._eeg[p.channel] = this._eeg[p.channel].slice(-1024);
+          for (const ch of EEG_CHANNELS) if (p.batch[ch]) this._contact.push(ch, p.batch[ch]);
+        } else if (p.channel) {
+          this._contact.push(p.channel, [p.value]); // single-sample format
         }
-      })
-    );
+      }),
 
-    this._unsubscribers.push(
-      this.bus.subscribe('Aetheria_PPG', (p) => {
-        // Handle batched PPG data
-        if (p.batch && Array.isArray(p.batch)) {
-          for (const v of p.batch) this._ppg.push(v);
-        } else if (p.value != null) {
-          this._ppg.push(p.value);
-        }
-        if (this._ppg.length > 960) this._ppg = this._ppg.slice(-960);
-      })
-    );
-
-    this._unsubscribers.push(
       this.bus.subscribe('Aetheria_fNIRS', (p) => {
-        this._fnirsLatest = { hbO: p.hbO, hbR: p.hbR };
+        const last = (v) => Array.isArray(v) || ArrayBuffer.isView(v) ? v[v.length - 1] : v;
+        this._fnirsLatest = { hbO: last(p.hbO), hbR: last(p.hbR), at: p.timestamp };
       })
     );
 
@@ -99,96 +77,42 @@ export class FeatureEngine {
     this._unsubscribers = [];
   }
 
-  /** Set the baseline from the first 90s of data (called by policy engine). */
-  setBaseline(features) {
-    this._baseline = features;
-    console.log('FeatureEngine: baseline set');
-  }
-
-  /** Set IAF (computed once at baseline). */
-  setIAF(iaf) {
-    this._iaf = iaf;
-    console.log('FeatureEngine: IAF =', iaf);
-  }
-
-  /** Reset per-session state so a new session starts with a clean slate. */
+  /**
+   * Start a new session. The last minute of heartbeat and brain signal is kept: it is a
+   * measurement of now, and throwing it away would leave the first half minute blank.
+   */
   reset() {
-    this._rr = { values: [], timestamps: [] };
-    this._eeg = { TP9: [], AF7: [], AF8: [], TP10: [] };
-    this._ppg = [];
-    this._fnirsLatest = null;
-    this._baseline = null;
     this._iaf = null;
     this.latestFeatures = null;
     console.log('FeatureEngine: reset for new session');
   }
 
-  _trimBuffer(buf, maxSec) {
-    if (buf.timestamps.length === 0) return;
-    const cutoff = buf.timestamps[buf.timestamps.length - 1] - maxSec;
-    while (buf.timestamps.length > 0 && buf.timestamps[0] < cutoff) {
-      buf.values.shift();
-      buf.timestamps.shift();
-    }
-  }
-
   _compute() {
-    const features = {};
-    let hasAny = false;
+    const now = performance.now() / 1000;
 
-    // --- HEART features ---
-    const heartFeatures = computeHeartFeatures(this._rr.values, this._rr.timestamps);
-    if (heartFeatures) {
-      Object.assign(features, { heart: heartFeatures });
-      hasAny = true;
+    if (now - this._lastEegAt > QUIET_EEG_SEC && this._lastEegAt > -Infinity) {
+      this._contact.reset();
+      this._lastEegAt = -Infinity;
     }
+    if (this._fnirsLatest && now - this._fnirsLatest.at > QUIET_EEG_SEC) this._fnirsLatest = null;
 
-    // --- GUT features ---
-    if (heartFeatures) {
-      const gutFeatures = computeGutFeatures(heartFeatures, this._rr.values, this._rr.timestamps);
-      if (gutFeatures) {
-        Object.assign(features, { gut: gutFeatures });
-      }
-    }
+    const strapOn = now - this._lastBeatAt <= QUIET_BEAT_SEC;
+    const beats = strapOn ? readBeats(this._rr.values, this._rr.timestamps) : null;
+    const heart = computeHeartFeatures(beats);
+    const gut = computeGutFeatures(beats, heart);
+    const head = computeHeadFeatures(this._contact, this._fnirsLatest, this._iaf);
+    if (head && head.iaf && !this._iaf) this._iaf = head.iaf;
 
-    // --- HEAD features ---
-    // If EEG stream is stale (sensor disconnected), clear the buffer so
-    // computeHeadFeatures sees insufficient data and returns null rather
-    // than recomputing from the same stale samples indefinitely.
-    if (this._health && this._health.isStale('Aetheria_EEG')) {
-      this._eeg = { TP9: [], AF7: [], AF8: [], TP10: [] };
-    }
-    if (this._health && this._health.isStale('Aetheria_fNIRS')) {
-      this._fnirsLatest = null;
-    }
-
-    const headFeatures = computeHeadFeatures(this._eeg, 256, this._fnirsLatest, this._iaf);
-    if (headFeatures) {
-      Object.assign(features, { head: headFeatures });
-      // Store IAF from first computation if not set yet
-      if (!this._iaf && headFeatures.iaf) {
-        this._iaf = headFeatures.iaf;
-      }
-      hasAny = true;
-    }
-
-    // --- Respiration (from PPG) ---
-    if (this._ppg.length >= 640) {
-      const resp = estimateRespiration(this._ppg, 64);
-      if (resp) {
-        features.respiration = resp;
-      }
-    }
-
-    if (!hasAny) return;
-
+    const features = { heart, gut, head, respiration: breathingFromBeats(beats) };
     this.latestFeatures = features;
-
-    // Publish to bus
     this.bus.publish('Aetheria_Features', {
       ...features,
+      sensors: {
+        strap: !strapOn ? 'off' : beats ? 'good' : this._rr.values.length < 12 ? 'waiting' : 'unclear',
+        headband: this._lastEegAt === -Infinity ? 'off' : this._contact.onHead ? 'good' : this._contact.noisy ? 'noisy' : 'not touching',
+        eeg: this._contact.summary(),
+      },
       type: 'all_features',
-      hasBaseline: this._baseline !== null
     });
   }
 }
